@@ -28,17 +28,28 @@ jobs:
           VERSION=$(node -p "require('./package.json').version")
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
-      - name: Patch version for release
+      - name: Compute next release version
         id: patch-version
         shell: bash
         run: |
-          # Increment patch version (e.g., 0.5.2 -> 0.5.3)
-          MAJOR=$(echo $VERSION | cut -d. -f1)
-          MINOR=$(echo $VERSION | cut -d. -f2)
-          PATCH=$(echo $VERSION | cut -d. -f3)
-          PATCH=$((PATCH + 1))
-          RELEASE_VERSION="${MAJOR}.${MINOR}.${PATCH}"
+          # Pick the next unused patch version for the current major.minor.
+          # This ensures every push to main produces a release even when
+          # package.json version was not manually bumped.
+          VERSION=$(node -p "require('./package.json').version")
+          MAJOR=$(echo "$VERSION" | cut -d. -f1)
+          MINOR=$(echo "$VERSION" | cut -d. -f2)
+          PATCH=$(echo "$VERSION" | cut -d. -f3)
+          if [ -z "$MAJOR" ] || [ -z "$MINOR" ] || [ -z "$PATCH" ]; then
+            echo "Failed to parse version: $VERSION" >&2
+            exit 1
+          fi
+          CANDIDATE=$PATCH
+          while git rev-parse "v${MAJOR}.${MINOR}.${CANDIDATE}" >/dev/null 2>&1; do
+            CANDIDATE=$((CANDIDATE + 1))
+          done
+          RELEASE_VERSION="${MAJOR}.${MINOR}.${CANDIDATE}"
           echo "release_version=$RELEASE_VERSION" >> "$GITHUB_OUTPUT"
+          echo "Resolved release version: $RELEASE_VERSION (package.json=$VERSION)"
 
       - name: Check if release tag exists
         id: check
@@ -85,7 +96,7 @@ jobs:
         run: npx electron-builder --win nsis --publish never
 
       - name: Create release and upload installer
-        if: steps.patch-version.outputs.exists != 'true' || github.event_name == 'workflow_dispatch'
+        if: steps.check.outputs.exists != 'true' || github.event_name == 'workflow_dispatch'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.patch-version.outputs.release_version }}
