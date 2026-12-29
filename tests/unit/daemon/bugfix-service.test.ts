@@ -61,7 +61,7 @@ describe("daemon bugfix service", () => {
       { description: "Tasks fail immediately on spawn", projectPath: repo },
       { home, version: "9.9.9", now: () => clock },
     );
-    const { diagnostic, task, bundlePath, excerpt } = result;
+    const { diagnostic, task, bundlePath } = result;
 
     expect(diagnostic.kind).toBe("bugfix");
     expect(diagnostic.title).toBe("Tasks fail immediately on spawn");
@@ -79,15 +79,22 @@ describe("daemon bugfix service", () => {
     expect(task.agent).toBe("coder");
     expect(task.title).toBe("Fix: Tasks fail immediately on spawn");
 
-    // Prompt has evidence, workflow and safety instructions.
+    // Prompt has workflow/safety instructions and points to logs search (no bundled log dump).
     expect(task.goal).toContain(diagnostic.id);
     expect(task.goal).toContain(bundlePath);
     expect(task.goal).toContain(`fix/qd-${diagnostic.id.slice(0, 8)}`);
     expect(task.goal).toContain("gh pr create");
     expect(task.goal).toContain("npm run typecheck");
     expect(task.goal).toContain("Do not disturb");
-    expect(task.goal).toContain("spawn failed");
-    expect(excerpt).toContain("Task execution failed");
+    expect(task.goal).toContain("search the logs as needed");
+    expect(task.goal).toContain("logs are NOT bundled");
+    expect(task.goal).toContain("agentos logs");
+    expect(task.goal).toContain("--level warn");
+    expect(task.goal).toContain("/api/logs?");
+    expect(task.goal).toContain(logs.dir);
+    // Raw log payload should not be inlined in the prompt.
+    expect(task.goal).not.toContain("spawn failed");
+    expect(task.goal).not.toContain("Task execution failed");
 
     // Default minimum level is warn: info record excluded, warn + error included.
     const summary = JSON.parse(diagnostic.summary);
@@ -95,12 +102,13 @@ describe("daemon bugfix service", () => {
     expect(summary.byLevel).toEqual({ warn: 1, error: 1 });
     expect(summary.window.level).toBe("warn");
 
-    // Bundle persisted with logs + evidence sections.
+    // Bundle persisted with metadata/evidence sections, but NO bundled log records.
     const bundle = JSON.parse(fs.readFileSync(bundlePath, "utf8"));
     expect(bundle.diagnosticId).toBe(diagnostic.id);
-    expect(bundle.logs).toHaveLength(2);
-    expect(bundle.logs[0].level).toBe("warn");
-    expect(bundle.logs[1].level).toBe("error");
+    expect(bundle.logsIncluded).toBe(false);
+    expect(bundle.logs).toBeUndefined();
+    expect(bundle.query).toEqual(expect.objectContaining({ level: "warn", limit: 300 }));
+    expect(bundle.summary.total).toBe(2);
     expect(Array.isArray(bundle.failedTasks)).toBe(true);
     expect(Array.isArray(bundle.alerts)).toBe(true);
     expect(bundle.version).toBe("9.9.9");
@@ -186,7 +194,6 @@ describe("daemon bugfix service", () => {
       diagnosticId: "abcdef12-3456-7890-abcd-ef1234567890",
       repoPath: repo,
       bundlePath: path.join(home, "diagnostics", "x.json"),
-      excerpt: "evidence",
       summary: {
         total: 1,
         window: { since: 1, until: 2, level: "warn" },
@@ -194,9 +201,19 @@ describe("daemon bugfix service", () => {
         byScope: { daemon: 1 },
         byEvent: { x: 1 },
       },
+      query: { since: 1, until: 2, level: "warn", scope: "daemon", q: "boom", limit: 50 },
+      logsDir: path.join(home, "logs"),
       createPR: false,
     });
     expect(prompt).toContain("abcdef12-3456-7890-abcd-ef1234567890");
     expect(prompt).not.toContain("gh pr create");
+    // Search instructions present; no bundled log excerpt.
+    expect(prompt).toContain("search the logs as needed");
+    expect(prompt).toContain("agentos logs --level warn");
+    expect(prompt).toContain("--scope");
+    expect(prompt).toContain("--q");
+    expect(prompt).toContain("/api/logs?");
+    expect(prompt).toContain("logs are NOT bundled");
+    expect(prompt).not.toContain("Log evidence excerpt:");
   });
 });

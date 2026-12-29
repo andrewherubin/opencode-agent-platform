@@ -50,7 +50,6 @@ export interface BugfixResult {
   diagnostic: DiagnosticRow;
   task: TaskRow;
   bundlePath: string;
-  excerpt: string;
 }
 
 export interface BuildBugfixPromptArgs {
@@ -59,8 +58,9 @@ export interface BuildBugfixPromptArgs {
   diagnosticId: string;
   repoPath: string;
   bundlePath: string;
-  excerpt: string;
   summary: BugfixSummary;
+  query: LogQuery;
+  logsDir: string;
   createPR: boolean;
 }
 
@@ -161,6 +161,26 @@ export function buildExcerpt(records: LogRecord[], maxChars = 12_000): string {
 export function buildBugfixPrompt(args: BuildBugfixPromptArgs): string {
   const shortId = args.diagnosticId.slice(0, 8);
   const branch = `fix/qd-${shortId}`;
+  const sinceIso = new Date(args.summary.window.since).toISOString();
+  const untilIso = new Date(args.summary.window.until).toISOString();
+  const level = args.summary.window.level;
+  const logArgs = [
+    `--level ${level}`,
+    `--since ${args.summary.window.since}`,
+    `--until ${args.summary.window.until}`,
+    args.query.scope ? `--scope ${JSON.stringify(args.query.scope)}` : "",
+    args.query.q ? `--q ${JSON.stringify(args.query.q)}` : "",
+    `--limit ${args.query.limit ?? 300}`,
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const apiParams = new URLSearchParams();
+  apiParams.set("since", String(args.summary.window.since));
+  apiParams.set("until", String(args.summary.window.until));
+  apiParams.set("level", level);
+  if (args.query.scope) apiParams.set("scope", args.query.scope);
+  if (args.query.q) apiParams.set("q", args.query.q);
+  if (args.query.limit) apiParams.set("limit", String(args.query.limit));
   const lines: string[] = [
     `Fix a bug in the Quarterdeck repository at: ${args.repoPath}`,
     "",
@@ -168,17 +188,18 @@ export function buildBugfixPrompt(args: BuildBugfixPromptArgs): string {
     args.description ? `Bug description: ${args.description}` : "",
     "",
     `Diagnostic id: ${args.diagnosticId}`,
-    `Diagnostic bundle (full JSON evidence): ${args.bundlePath}`,
-    `Log window: ${new Date(args.summary.window.since).toISOString()} → ${new Date(args.summary.window.until).toISOString()} (min level ${args.summary.window.level})`,
+    `Diagnostic bundle (metadata only, no bundled logs): ${args.bundlePath}`,
+    `Log window: ${sinceIso} → ${untilIso} (min level ${level})`,
     `Matching records: ${args.summary.total} (levels: ${JSON.stringify(args.summary.byLevel)}, scopes: ${JSON.stringify(args.summary.byScope)})`,
     "",
-    "Log evidence excerpt:",
-    "```",
-    args.excerpt || "(no matching log records in the requested window; inspect the full bundle and recent events)",
-    "```",
+    "Log evidence (search as needed; logs are NOT bundled):",
+    `- CLI: \`agentos logs ${logArgs}\``,
+    `- API: \`GET /api/logs?${apiParams.toString()}\``,
+    `- On-disk log dir: ${args.logsDir}`,
+    "- Narrow the search (scope/q/level/window) to the relevant events; do not paste large raw dumps into context.",
     "",
     "Your job:",
-    "1. Read the diagnostic bundle and the relevant source/tests. Trace the failure to a concrete root cause with file:line evidence; do not guess.",
+    "1. Read the diagnostic bundle metadata and search the logs as needed. Trace the failure to a concrete root cause with file:line evidence; do not guess.",
     "2. Reproduce the problem with a failing test whenever feasible (add a focused regression test).",
     "3. Implement the smallest safe fix that follows existing repository patterns. Avoid unrelated refactors.",
     "4. Run the repository checks that apply: `npm run typecheck`, `npm test`, and `npm run ui:build` if the UI changed (use the repo's equivalents for other projects). Fix failures you introduced.",
@@ -308,7 +329,6 @@ export function createBugfixTask(
   const newestFirst = logs.query(query);
   const chronological = [...newestFirst].reverse();
   const summary = summarizeRecords(chronological, { since, until, level });
-  const excerpt = buildExcerpt(chronological);
   const title = input.title?.trim() || input.description?.trim().slice(0, 80) || "Bug from logs";
   const description = input.description?.trim() ?? "";
   const createPR = input.createPR !== false;
@@ -326,7 +346,8 @@ export function createBugfixTask(
     version,
     home,
     summary,
-    logs: chronological,
+    // Logs are intentionally NOT bundled; the agent searches them as needed via the query above.
+    logsIncluded: false,
     failedTasks: gatherFailedTasks(db),
     alerts: gatherAlerts(db),
   };
@@ -334,7 +355,7 @@ export function createBugfixTask(
     fs.mkdirSync(diagnosticsDir, { recursive: true });
     fs.writeFileSync(bundlePath, JSON.stringify(bundle, null, 2), "utf8");
   } catch (error) {
-    // A bundle is best-effort; the task can still run from the inline excerpt.
+    // A bundle is best-effort; the task can still search logs via agentos logs / the logs API.
     logs.log("warn", "bugfix", "bugfix.bundle_failed", "Failed to write diagnostic bundle", { bundlePath }, error);
   }
 
@@ -360,8 +381,9 @@ export function createBugfixTask(
     diagnosticId,
     repoPath,
     bundlePath,
-    excerpt,
     summary: summaryWithEvents,
+    query,
+    logsDir: logs.dir,
     createPR,
   });
 
@@ -396,7 +418,7 @@ export function createBugfixTask(
   if (!diagnostic) {
     throw new Error("diagnostic_insert_failed");
   }
-  return { diagnostic, task, bundlePath, excerpt };
+  return { diagnostic, task, bundlePath };
 }
 
 const DIAGNOSTIC_SELECT = `
