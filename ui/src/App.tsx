@@ -68,6 +68,11 @@ function renderResult(raw?: string | null): string {
     if ((r as any).stderr) return head + String((r as any).stderr).slice(0, 2000);
     return head + out.slice(-2000);
   }
+  if (typeof r === "object" && typeof (r as any).reason === "string" && (r as any).reason) {
+    // Failure with a structured reason but no captured output (e.g. interrupted by daemon restart).
+    const detail = typeof (r as any).detail === "string" ? (r as any).detail : "";
+    return detail ? `${(r as any).reason}\n\n${detail}` : (r as any).reason;
+  }
   return JSON.stringify(r, null, 2);
 }
 
