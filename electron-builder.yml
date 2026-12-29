@@ -11,6 +11,10 @@ files:
   - scripts/install-config.mjs
   - package.json
 asar: true
+asarUnpack:
+  - dist/**
+  - ui/dist/**
+  - docs/**
 win:
   target:
     - target: nsis

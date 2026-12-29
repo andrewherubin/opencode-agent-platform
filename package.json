@@ -1,6 +1,6 @@
 {
   "name": "opencode-agent-platform",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "type": "module",
   "description": "Self-hosted agent platform built on top of OpenCode V2: local-first routing, usage/cost tracking, limits, and multi-agent orchestration.",

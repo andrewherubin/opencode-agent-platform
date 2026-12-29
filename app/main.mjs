@@ -9,7 +9,11 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const isPackaged = app.isPackaged;
 
 function resolveDist(file) {
-  if (isPackaged) return path.join(process.resourcesPath, "dist", file);
+  if (isPackaged) {
+    const unpacked = path.join(process.resourcesPath, "app.asar.unpacked", "dist", file);
+    if (fs.existsSync(unpacked)) return unpacked;
+    return path.join(process.resourcesPath, "dist", file);
+  }
   return path.join(__dirname, "..", "dist", file);
 }
 
@@ -55,7 +59,7 @@ function httpGet(url) {
   });
 }
 
-async function waitForHealth(timeoutMs = 15000) {
+async function waitForHealth(timeoutMs = 20000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     try {
@@ -74,7 +78,7 @@ async function ensureDaemon() {
     const res = await httpGet(`${BASE_URL}/api/health`);
     if (res.status === 200) {
       log("daemon already running");
-      return;
+      return { ok: true };
     }
   } catch {
     // start it
@@ -82,13 +86,12 @@ async function ensureDaemon() {
 
   const daemonEntry = resolveDist("daemon.js");
   if (!fs.existsSync(daemonEntry)) {
-    throw new Error(`Daemon entry not found: ${daemonEntry}`);
+    return { ok: false, error: `Daemon entry not found: ${daemonEntry}` };
   }
 
   const home = platformHome();
   fs.mkdirSync(home, { recursive: true });
 
-  // Prefer bundled/system Node (needed for node:sqlite).
   let nodeBin = resolveNodeBin();
   const env = {
     ...process.env,
@@ -103,25 +106,44 @@ async function ensureDaemon() {
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
     });
-  } catch {
+  } catch (err) {
     nodeBin = process.execPath;
     env.ELECTRON_RUN_AS_NODE = "1";
-    daemonProc = spawn(nodeBin, [daemonEntry], {
-      env,
-      stdio: ["ignore", "pipe", "pipe"],
-      windowsHide: true,
-    });
+    try {
+      daemonProc = spawn(nodeBin, [daemonEntry], {
+        env,
+        stdio: ["ignore", "pipe", "pipe"],
+        windowsHide: true,
+      });
+    } catch (err2) {
+      return { ok: false, error: String(err2) };
+    }
   }
+
   daemonProc.stdout?.on("data", (d) => process.stdout.write(String(d)));
   daemonProc.stderr?.on("data", (d) => process.stderr.write(String(d)));
+  daemonProc.on("error", (err) => log("daemon spawn error", err));
   daemonProc.on("exit", (code) => {
     log("daemon exited", code);
     daemonProc = null;
   });
 
-  const ok = await waitForHealth(15000);
-  if (!ok) throw new Error("Daemon did not become healthy in time");
+  const ok = await waitForHealth(20000);
+  if (!ok) return { ok: false, error: `Daemon did not become healthy in time. Node: ${nodeBin} Entry: ${daemonEntry}` };
   log("daemon healthy");
+  return { ok: true };
+}
+
+function showError(msg) {
+  if (!mainWindow) return;
+  const html = `<!doctype html><html><body style="font-family:system-ui;background:#0b1020;color:#e6e9f2;padding:40px">
+  <h2>OpenCode Agent Platform</h2>
+  <p>The app could not start the local service.</p>
+  <pre style="white-space:pre-wrap;background:#121a33;padding:16px;border-radius:8px">${String(msg).replace(/</g,"&lt;")}</pre>
+  <p style="color:#9fb0d9">Make sure Node.js 22+ is installed, or reinstall the app.</p>
+  <button onclick="location.href='${BASE_URL}'" style="padding:10px 16px">Retry</button>
+  </body></html>`;
+  mainWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
 }
 
 function createWindow() {
@@ -175,11 +197,7 @@ function createTray() {
 app.on("before-quit", () => {
   quitting = true;
   if (daemonProc && !daemonProc.killed) {
-    try {
-      daemonProc.kill();
-    } catch {
-      // ignore
-    }
+    try { daemonProc.kill(); } catch { /* ignore */ }
   }
 });
 
@@ -196,21 +214,20 @@ if (!gotLock) {
   });
 
   app.whenReady().then(async () => {
-    try {
-      await ensureDaemon();
-    } catch (err) {
-      console.error("Failed to start daemon:", err);
-    }
     createTray();
     createWindow();
+    const result = await ensureDaemon();
+    if (!result.ok) {
+      log("daemon start failed:", result.error);
+      showError(result.error);
+    } else {
+      mainWindow?.loadURL(BASE_URL);
+    }
   });
 }
 
 app.on("window-all-closed", () => {
   // keep running in tray on Windows
-  if (process.platform !== "darwin") {
-    // do nothing; tray keeps app alive
-  }
 });
 
 app.on("activate", () => {
