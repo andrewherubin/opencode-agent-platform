@@ -135,3 +135,31 @@ button {
   cursor: pointer;
 }
 button:hover { background: #2c4073; }
+button:disabled { opacity: 0.5; cursor: not-allowed; }
+button.tab { background: transparent; border-color: transparent; color: var(--muted); }
+button.tab.active { background: #24345f; border-color: #3a4f86; color: var(--text); }
+.view-tabs { display: flex; gap: 4px; }
+.form-grid { display: grid; gap: 12px; grid-template-columns: repeat(12, 1fr); }
+.form-field { display: flex; flex-direction: column; gap: 4px; }
+.form-field .label { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+.form-field input, .form-field select, .form-field textarea {
+  background: var(--panel-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-size: 13px;
+  font-family: var(--sans);
+}
+.form-field textarea { resize: vertical; min-height: 70px; }
+.span-3 { grid-column: span 3; }
+.span-12 { grid-column: span 12; }
+.form-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.task-view { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+@media (max-width: 1100px) { .task-view { grid-template-columns: 1fr; } }
+.task-list, .task-detail { min-width: 0; }
+.task-detail h3 { margin: 0 0 12px; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; font-weight: 650; }
+tr.selected td { background: rgba(110,168,255,0.08); }
+.task-tree { display: flex; flex-direction: column; gap: 6px; }
+.tree-row { display: flex; align-items: center; gap: 8px; font-size: 12px; padding: 4px 0; border-bottom: 1px solid rgba(36,48,85,0.4); }
+.tree-row:last-child { border-bottom: none; }

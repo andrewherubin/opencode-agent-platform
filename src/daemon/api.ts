@@ -547,6 +547,28 @@ export async function handleRequest(
       return;
     }
 
+    if (pathname === "/api/run" && method === "POST") {
+      const body = await readJsonBody<{ projectPath?: unknown; prompt?: unknown; goal?: unknown; agent?: unknown; model?: unknown }>(req);
+      const projectPath = requireString(body.projectPath, "projectPath");
+      const prompt = requireString(body.prompt ?? body.goal, "prompt");
+      const task = handoff(db, {
+        projectPath,
+        goal: prompt,
+        agent: asString(body.agent),
+      });
+      sendJson(res, 201, { task });
+      return;
+    }
+
+    if (pathname === "/api/events" && method === "GET") {
+      const limit = asNumber(url.searchParams.get("limit") ?? undefined) ?? 100;
+      const rows = db
+        .prepare("SELECT * FROM events ORDER BY created_at DESC LIMIT ?")
+        .all(limit);
+      sendJson(res, 200, { items: rows });
+      return;
+    }
+
     if (pathname === "/api/tasks/ready" && method === "GET") {
       const projectPath = asString(url.searchParams.get("projectPath") ?? undefined);
       const items = readyTasks(db, projectPath);

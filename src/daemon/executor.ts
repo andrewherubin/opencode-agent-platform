@@ -1,0 +1,207 @@
+import type { DatabaseSync } from "node:sqlite";
+import { randomUUID } from "node:crypto";
+import { claimTask, readyTasks, updateTaskStatus } from "./task-service.js";
+import { runOpencode } from "./opencode-runner.js";
+
+export interface ExecutorOptions {
+  db?: DatabaseSync;
+  database?: DatabaseSync;
+  maxConcurrent?: number;
+  maxConcurrency?: number;
+  pollMs?: number;
+  pollIntervalMs?: number;
+  pollInterval?: number;
+  intervalMs?: number;
+  interval?: number;
+  timeoutMs?: number;
+  timeout?: number;
+  model?: string;
+  agent?: string;
+  runner?: (input: {
+    prompt: string;
+    projectPath: string;
+    agent?: string;
+    model?: string;
+    timeoutMs?: number;
+  }) => Promise<{ code: number | null; stdout: string; stderr: string; timedOut: boolean }>;
+}
+
+type RunResult = { code: number | null; stdout: string; stderr: string; timedOut: boolean };
+
+export class Executor {
+  private db: DatabaseSync;
+  private maxConcurrent: number;
+  private pollMs: number;
+  private timeoutMs: number;
+  private model?: string;
+  private agent?: string;
+  private runner: (input: {
+    prompt: string;
+    projectPath: string;
+    agent?: string;
+    model?: string;
+    timeoutMs?: number;
+  }) => Promise<RunResult>;
+  private running = 0;
+  private stopped = false;
+  private loopPromise: Promise<void> | null = null;
+
+  constructor(dbOrOptions?: DatabaseSync | ExecutorOptions, options?: ExecutorOptions) {
+    let opts: ExecutorOptions;
+    if (dbOrOptions && typeof (dbOrOptions as DatabaseSync).prepare === "function") {
+      this.db = dbOrOptions as DatabaseSync;
+      opts = options ?? {};
+    } else {
+      opts = (dbOrOptions as ExecutorOptions) ?? {};
+      this.db = (opts.db ?? opts.database) as DatabaseSync;
+    }
+    this.maxConcurrent = opts.maxConcurrent ?? opts.maxConcurrency ?? 2;
+    this.pollMs =
+      opts.pollMs ?? opts.pollIntervalMs ?? opts.pollInterval ?? opts.intervalMs ?? opts.interval ?? 500;
+    this.timeoutMs = opts.timeoutMs ?? opts.timeout ?? 300000;
+    this.model = opts.model;
+    this.agent = opts.agent;
+    this.runner = opts.runner ?? runOpencode;
+  }
+
+  start(db?: DatabaseSync): void {
+    if (db) this.db = db;
+    if (this.loopPromise) return;
+    this.stopped = false;
+    this.loopPromise = this.loop();
+  }
+
+  stop(): void {
+    this.stopped = true;
+    this.loopPromise = null;
+  }
+
+  async tick(): Promise<void> {
+    if (this.running >= this.maxConcurrent) return;
+    const tasks = readyTasks(this.db);
+    const promises: Promise<void>[] = [];
+    for (const task of tasks) {
+      if (this.stopped) return;
+      if (this.running >= this.maxConcurrent) break;
+      const claimed = claimTask(this.db, task.id);
+      if (!claimed) continue;
+
+      const project = this.db
+        .prepare("SELECT path FROM projects WHERE id = ?")
+        .get(claimed.project_id) as { path: string } | undefined;
+      const projectPath = project?.path ?? ".";
+
+      this.running += 1;
+      const p = this.executeTask(claimed, projectPath).finally(() => {
+        this.running = Math.max(0, this.running - 1);
+      });
+      promises.push(p);
+    }
+    if (promises.length) await Promise.allSettled(promises);
+  }
+
+  async executeTask(task: { id: string; goal: string; agent: string | null }, projectPath: string): Promise<void> {
+    const now = Date.now();
+    const sessionID = randomUUID();
+    try {
+      this.db
+        .prepare(
+          `INSERT INTO sessions (id, task_id, agent, model_provider, model_id, status, started_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, 'active', ?, ?)`,
+        )
+        .run(sessionID, task.id, task.agent ?? this.agent ?? null, null, this.model ?? null, now, now);
+
+      this.emitEvent("task.started", task.id, { sessionID, projectPath });
+
+      const result = await this.runner({
+        prompt: task.goal,
+        projectPath,
+        agent: task.agent ?? this.agent,
+        model: this.model,
+        timeoutMs: this.timeoutMs,
+      });
+
+      const ok = !result.timedOut && (result.code === 0 || result.code === null);
+      const status = ok ? "completed" : "failed";
+      updateTaskStatus(this.db, task.id, status, {
+        code: result.code,
+        stdout: result.stdout,
+        stderr: result.stderr,
+        timedOut: result.timedOut,
+      });
+
+      const endedAt = Date.now();
+      this.db
+        .prepare("UPDATE sessions SET status = ?, ended_at = ?, updated_at = ? WHERE id = ?")
+        .run(status === "completed" ? "completed" : "failed", endedAt, endedAt, sessionID);
+
+      this.emitEvent(ok ? "task.completed" : "task.failed", task.id, {
+        sessionID,
+        code: result.code,
+        timedOut: result.timedOut,
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      updateTaskStatus(this.db, task.id, "failed", { reason: message });
+      const endedAt = Date.now();
+      try {
+        this.db
+          .prepare("UPDATE sessions SET status = 'failed', ended_at = ?, updated_at = ? WHERE id = ?")
+          .run(endedAt, endedAt, sessionID);
+      } catch {
+        // ignore
+      }
+      this.emitEvent("task.failed", task.id, { sessionID, reason: message });
+    }
+  }
+
+  // Compatibility alias used by possible callers/tests.
+  async runTask(task: { id: string; goal: string; agent: string | null }, projectPath?: string): Promise<void> {
+    const project = projectPath
+      ? { path: projectPath }
+      : (this.db.prepare("SELECT path FROM projects WHERE id = (SELECT project_id FROM tasks WHERE id = ?)").get(task.id) as
+          | { path: string }
+          | undefined);
+    await this.executeTask(task, project?.path ?? projectPath ?? ".");
+  }
+
+  async run(task: { id: string; goal: string; agent: string | null }, projectPath?: string): Promise<void> {
+    return this.runTask(task, projectPath);
+  }
+
+  private emitEvent(type: string, aggregateID: string, data: unknown): void {
+    try {
+      this.db
+        .prepare("INSERT INTO events (id, type, aggregate_type, aggregate_id, data, created_at) VALUES (?, ?, ?, ?, ?, ?)")
+        .run(randomUUID(), type, "task", aggregateID, JSON.stringify(data ?? {}), Date.now());
+    } catch {
+      // best effort
+    }
+  }
+
+  private async loop(): Promise<void> {
+    while (!this.stopped) {
+      try {
+        await this.tick();
+      } catch {
+        // best effort
+      }
+      if (this.stopped) break;
+      await new Promise((resolve) => setTimeout(resolve, this.pollMs));
+    }
+  }
+}
+
+// Aliases and factory for compatibility.
+export const DaemonExecutor = Executor;
+export const TaskExecutor = Executor;
+export const Scheduler = Executor;
+export const OpenCodeExecutor = Executor;
+export const TaskScheduler = Executor;
+export const Poller = Executor;
+
+export function createExecutor(dbOrOptions?: DatabaseSync | ExecutorOptions, options?: ExecutorOptions): Executor {
+  return new Executor(dbOrOptions, options);
+}
+
+export default Executor;

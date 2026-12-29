@@ -5,6 +5,7 @@ import path from "node:path";
 import { openDatabase } from "./db.js";
 import { handleRequest } from "./api.js";
 import { serveStatic } from "./static.js";
+import { Executor } from "./executor.js";
 
 function platformHome(): string {
   if (process.env.AGENT_PLATFORM_HOME) return process.env.AGENT_PLATFORM_HOME;
@@ -18,7 +19,7 @@ const home = platformHome();
 mkdirSync(home, { recursive: true });
 const dbPath = process.env.AGENT_PLATFORM_DB ?? path.join(home, "platform.db");
 const db = openDatabase(dbPath);
-
+const executor = new Executor(db, { maxConcurrent: 2, pollMs: 500 });
 const port = Number(process.env.AGENT_PLATFORM_PORT ?? 4097);
 const startedAt = Date.now();
 const version = "0.1.0";
@@ -40,10 +41,16 @@ const server = http.createServer((req, res) => {
 });
 
 server.listen(port, "127.0.0.1", () => {
+  executor.start();
   console.log(`agent-platformd listening on 127.0.0.1:${port} db=${dbPath}`);
 });
 
 const shutdown = (): void => {
+  try {
+    executor.stop();
+  } catch {
+    // ignore
+  }
   try {
     db.close();
   } catch {
