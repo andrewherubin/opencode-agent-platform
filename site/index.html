@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>OpenCode Agent Platform</title>
+  <meta name="description" content="A standalone desktop app for local-first AI agent orchestration, routing, and usage monitoring." />
+  <style>
+    :root { --bg:#0b1020; --panel:#121a33; --panel2:#0f1730; --text:#e6e9f2; --muted:#9fb0d9; --line:#243055; --accent:#6ea8ff; --accent2:#7ee0b0; }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background: radial-gradient(1200px 600px at 20% -10%, #1a2a5a 0%, transparent 60%), var(--bg); color:var(--text); }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .wrap { max-width: 1120px; margin: 0 auto; padding: 24px; }
+    .nav { display:flex; align-items:center; justify-content:space-between; gap:16px; padding: 10px 0 28px; }
+    .brand { font-weight: 700; letter-spacing: .2px; }
+    .navlinks { display:flex; gap:18px; color:var(--muted); font-size:14px; }
+    .hero { display:grid; grid-template-columns: 1.2fr .8fr; gap:28px; align-items:center; padding: 24px 0 18px; }
+    @media (max-width: 900px) { .hero { grid-template-columns: 1fr; } }
+    h1 { font-size: clamp(34px, 5vw, 56px); line-height: 1.05; margin: 0 0 14px; }
+    .lead { font-size: 18px; line-height: 1.7; color: #cfd8ee; max-width: 720px; margin: 0 0 22px; }
+    .cta { display:flex; gap:12px; flex-wrap:wrap; align-items:center; margin: 10px 0 12px; }
+    .btn { display:inline-flex; align-items:center; gap:10px; padding: 13px 18px; border-radius: 10px; font-weight: 600; border:1px solid transparent; }
+    .btn.primary { background: var(--accent); color:#08142d; }
+    .btn.primary:hover { filter: brightness(1.05); text-decoration:none; }
+    .btn.secondary { background: transparent; color:var(--text); border-color: #3a4f86; }
+    .btn.secondary:hover { background: #18244a; text-decoration:none; }
+    .meta { color: var(--muted); font-size: 13px; margin-top: 10px; }
+    .panel { background: linear-gradient(180deg, var(--panel) 0%, var(--panel2) 100%); border:1px solid var(--line); border-radius: 16px; box-shadow: 0 10px 30px rgba(0,0,0,.25); }
+    .mock { padding: 18px; }
+    .mocktop { display:flex; gap:8px; margin-bottom: 14px; }
+    .dot { width:10px; height:10px; border-radius:50%; background:#3a4f86; }
+    .mockgrid { display:grid; grid-template-columns: 1fr 1fr; gap:12px; }
+    .mockcard { background:#0c142b; border:1px solid #223055; border-radius:10px; padding:12px; min-height: 92px; }
+    .mockcard h3 { margin:0 0 8px; font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:.06em; }
+    .bar { height:8px; background:#1a2a52; border-radius:99px; overflow:hidden; margin-top:8px; }
+    .bar > span { display:block; height:100%; background: linear-gradient(90deg, var(--accent), var(--accent2)); }
+    .kpi { font-size:22px; font-weight:700; }
+    .section { padding: 34px 0 8px; }
+    .section h2 { font-size: 28px; margin: 0 0 10px; }
+    .section p.sub { color:var(--muted); margin:0 0 20px; line-height:1.7; }
+    .grid { display:grid; grid-template-columns: repeat(3, 1fr); gap:16px; }
+    @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+    .feature { padding: 20px; }
+    .feature h3 { margin: 0 0 8px; font-size: 18px; }
+    .feature p { margin:0; color:#cfd8ee; line-height:1.7; font-size: 14px; }
+    .icon { width:36px; height:36px; border-radius:10px; display:grid; place-items:center; background:#1a2a52; color:var(--accent2); font-weight:700; margin-bottom:12px; }
+    .steps { display:grid; grid-template-columns: repeat(3, 1fr); gap:16px; }
+    @media (max-width: 900px) { .steps { grid-template-columns: 1fr; } }
+    .step { padding: 20px; }
+    .num { color: var(--accent); font-weight:700; font-size:13px; margin-bottom:8px; }
+    .step h3 { margin:0 0 8px; font-size:17px; }
+    .step p { margin:0; color:#cfd8ee; line-height:1.7; font-size:14px; }
+    .download { padding: 24px; display:flex; align-items:center; justify-content:space-between; gap:20px; flex-wrap:wrap; margin-top: 10px; }
+    .download h2 { margin:0 0 6px; font-size:24px; }
+    .download p { margin:0; color:var(--muted); }
+    footer { padding: 34px 0 50px; color: var(--muted); font-size: 13px; display:flex; justify-content:space-between; gap:16px; flex-wrap:wrap; }
+    code { background:#0c142b; padding:2px 6px; border-radius:6px; border:1px solid #223055; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="nav">
+      <div class="brand">OpenCode Agent Platform</div>
+      <div class="navlinks">
+        <a href="#features">Features</a>
+        <a href="#how">How it works</a>
+        <a href="https://github.com/andrewherubin/opencode-agent-platform" target="_blank" rel="noopener">GitHub</a>
+      </div>
+    </div>
+
+    <section class="hero">
+      <div>
+        <h1>Run agents locally. Route smart. Stay in control.</h1>
+        <p class="lead">A standalone desktop app for handing work to AI agents. It routes each request to the best available model (local first, then free, then paid), tracks token usage and costs, and gives you a clear dashboard for everything.</p>
+        <div class="cta">
+          <a class="btn primary" id="downloadBtn" href="https://github.com/andrewherubin/opencode-agent-platform/releases/latest">Download for Windows</a>
+          <a class="btn secondary" href="https://github.com/andrewherubin/opencode-agent-platform" target="_blank" rel="noopener">View on GitHub</a>
+        </div>
+        <div class="meta" id="releaseMeta">One-click installer (.exe) · Windows · Runs locally on your machine</div>
+      </div>
+      <div class="panel mock" aria-label="App preview">
+        <div class="mocktop"><span class="dot"></span><span class="dot"></span><span class="dot"></span></div>
+        <div class="mockgrid">
+          <div class="mockcard"><h3>Local model</h3><div class="kpi">Ready</div><div class="meta">Nemotron 3 Nano 4B · tier 0</div></div>
+          <div class="mockcard"><h3>Usage today</h3><div class="kpi">$0.00</div><div class="meta">12.4k tokens · 92% local/free</div></div>
+          <div class="mockcard"><h3>Routing</h3><div class="meta">local → free → subscription → paid</div><div class="bar"><span style="width:78%"></span></div></div>
+          <div class="mockcard"><h3>Tasks</h3><div class="meta">3 running · 1 queued · 0 blocked</div><div class="bar"><span style="width:55%"></span></div></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="features">
+      <h2>Built for real work</h2>
+      <p class="sub">Use OpenCode as the engine under the hood, but manage prompts, agents, and spend through one app.</p>
+      <div class="grid">
+        <div class="panel feature"><div class="icon">↯</div><h3>Local-first routing</h3><p>Uses your local model when it fits. Falls back to free, subscription, or paid models only when needed — and never silently compromises.</p></div>
+        <div class="panel feature"><div class="icon">⧉</div><h3>Multi-agent orchestration</h3><p>Hand off work and let an orchestrator delegate to focused agents. Subagents stay scoped, and the parent owns review and sign-off.</p></div>
+        <div class="panel feature"><div class="icon">$</div><h3>Usage & limits</h3><p>Track input/output/cached tokens, estimated cost, failures, retries, and provider limits so you know what’s happening before you hit a wall.</p></div>
+      </div>
+    </section>
+
+    <section class="section" id="how">
+      <h2>How it works</h2>
+      <p class="sub">Prompt through the app. The platform picks the right model and runs the work.</p>
+      <div class="steps">
+        <div class="panel step"><div class="num">01</div><h3>Install</h3><p>Download the Windows installer and run it once. The app starts the local platform automatically.</p></div>
+        <div class="panel step"><div class="num">02</div><h3>Prompt</h3><p>Send a task from the desktop app. The router chooses a model based on context size, task type, and availability.</p></div>
+        <div class="panel step"><div class="num">03</div><h3>Monitor</h3><p>Watch tasks, model decisions, token usage, and alerts in one place. Approve commits only when you’re ready.</p></div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="panel download">
+        <div>
+          <h2>Download OpenCode Agent Platform</h2>
+          <p>Windows desktop installer. Local-first. No browser required.</p>
+        </div>
+        <div class="cta">
+          <a class="btn primary" id="downloadBtn2" href="https://github.com/andrewherubin/opencode-agent-platform/releases/latest">Download installer</a>
+          <a class="btn secondary" href="https://github.com/andrewherubin/opencode-agent-platform/releases" target="_blank" rel="noopener">All releases</a>
+        </div>
+      </div>
+      <p class="meta">Requires OpenCode CLI installed for execution backend. Node runtime is bundled with the desktop app.</p>
+    </section>
+
+    <footer>
+      <div>© 2026 OpenCode Agent Platform</div>
+      <div><a href="https://github.com/andrewherubin/opencode-agent-platform">GitHub</a> · <a href="https://github.com/andrewherubin/opencode-agent-platform/releases/latest">Latest release</a></div>
+    </footer>
+  </div>
+  <script>
+    (async function () {
+      try {
+        const res = await fetch('https://api.github.com/repos/andrewherubin/opencode-agent-platform/releases/latest', { headers: { 'Accept': 'application/vnd.github+json' }});
+        if (!res.ok) return;
+        const rel = await res.json();
+        const asset = (rel.assets || []).find(a => /\.exe$/i.test(a.name) && !/blockmap/i.test(a.name));
+        if (asset && asset.browser_download_url) {
+          document.getElementById('downloadBtn').href = asset.browser_download_url;
+          document.getElementById('downloadBtn2').href = asset.browser_download_url;
+          const mb = (asset.size / (1024*1024)).toFixed(1);
+          document.getElementById('releaseMeta').textContent = `Latest: ${rel.tag_name || rel.name} · ${asset.name} (${mb} MB) · Windows`;
+        }
+      } catch (e) { /* keep default link */ }
+    })();
+  </script>
+</body>
+</html>

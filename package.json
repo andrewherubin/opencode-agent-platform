@@ -17,7 +17,8 @@
     "ui:dev": "npm --prefix ui run dev",
     "ui:build": "npm --prefix ui run build",
     "desktop:dev": "npx electron app/main.mjs",
-    "desktop:build": "npm run build && npm run ui:build && npx electron-builder --win nsis"
+    "prepare:node": "node scripts/prepare-node.mjs",
+    "desktop:build": "npm run build && npm run ui:build && npm run prepare:node && npx electron-builder --win nsis"
   },
   "devDependencies": {
     "@opencode/plugin": "2.6.7",

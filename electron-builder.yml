@@ -25,7 +25,7 @@ nsis:
   createStartMenuShortcut: true
   shortcutName: "OpenCode Agent Platform"
 extraResources:
-  - from: "C:/Program Files/nodejs/node.exe"
+  - from: "build/node/node.exe"
     to: "node/node.exe"
 extraMetadata:
   main: app/main.mjs
