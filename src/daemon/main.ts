@@ -3,7 +3,7 @@ import { mkdirSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { openDatabase } from "./db.js";
-import type { HealthResponse } from "../shared/protocol.js";
+import { handleRequest } from "./api.js";
 
 function platformHome(): string {
   if (process.env.AGENT_PLATFORM_HOME) return process.env.AGENT_PLATFORM_HOME;
@@ -20,22 +20,18 @@ const db = openDatabase(dbPath);
 
 const port = Number(process.env.AGENT_PLATFORM_PORT ?? 4097);
 const startedAt = Date.now();
+const version = "0.1.0";
 
 const server = http.createServer((req, res) => {
-  if (req.url === "/api/health" && req.method === "GET") {
-    const body: HealthResponse = {
-      status: "ok",
-      version: "0.1.0",
-      pid: process.pid,
-      startedAt,
-      home,
-    };
-    res.writeHead(200, { "content-type": "application/json" });
-    res.end(JSON.stringify(body));
-    return;
-  }
-  res.writeHead(404, { "content-type": "application/json" });
-  res.end(JSON.stringify({ code: "not_found", message: "Not found" }));
+  handleRequest(req, res, db, { startedAt, home, version }).catch((error) => {
+    if (!res.headersSent) {
+      res.writeHead(500, { "content-type": "application/json" });
+      res.end(JSON.stringify({ code: "internal_error", message: "Internal server error" }));
+    } else {
+      res.end();
+    }
+    console.error("Unhandled request error:", error);
+  });
 });
 
 server.listen(port, "127.0.0.1", () => {
