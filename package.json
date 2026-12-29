@@ -15,16 +15,22 @@
     "cli": "node dist/cli.js",
     "install:plugin": "node scripts/install-plugin.mjs",
     "ui:dev": "npm --prefix ui run dev",
-    "ui:build": "npm --prefix ui run build"
+    "ui:build": "npm --prefix ui run build",
+    "desktop:dev": "npx electron app/main.mjs",
+    "desktop:build": "npm run build && npm run ui:build && npx electron-builder --win nsis"
   },
   "devDependencies": {
     "@opencode/plugin": "2.6.7",
     "@types/node": "^24.0.0",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
     "esbuild": "^0.25.0",
     "typescript": "^5.7.0",
     "vitest": "^3.2.0"
   },
   "dependencies": {
     "effect": "^4.1.0"
-  }
+  },
+  "main": "app/main.mjs",
+  "author": "Andrew Herubin"
 }

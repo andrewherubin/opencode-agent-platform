@@ -1,0 +1,32 @@
+appId: com.andrewherubin.opencode-agent-platform
+productName: OpenCode Agent Platform
+directories:
+  output: release
+  buildResources: build
+files:
+  - app/**/*
+  - dist/**/*
+  - ui/dist/**/*
+  - docs/**/*
+  - scripts/install-config.mjs
+  - package.json
+asar: true
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  artifactName: "${productName}-Setup-${version}.${ext}"
+nsis:
+  oneClick: true
+  perMachine: false
+  allowToChangeInstallationDirectory: false
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: "OpenCode Agent Platform"
+extraResources:
+  - from: "C:/Program Files/nodejs/node.exe"
+    to: "node/node.exe"
+extraMetadata:
+  main: app/main.mjs
+publish: null
