@@ -1,11 +1,454 @@
 import { Plugin } from "@opencode/plugin";
+import { randomUUID } from "node:crypto";
+
+import { resolveConfig } from "./config.js";
+import { getDaemonClient } from "./daemon-client.js";
+import { LocalManager } from "./local.js";
+import { SmartRouter, type RouterHost } from "./router.js";
+import { applyAgentProfiles } from "./agents.js";
+import { TaskExecutor } from "./task-executor.js";
+import type { Candidate, Issue } from "../core/types.js";
+
+type AnyRecord = Record<string, unknown>;
+
+function asRecord(value: unknown): AnyRecord | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  return value as AnyRecord;
+}
+
+function asString(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() ? value : undefined;
+}
+
+function asNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+function nowMs(): number {
+  return Date.now();
+}
+
+function guard<T>(fn: () => T | Promise<T>, log: (line: string) => void, label: string): Promise<void> {
+  return Promise.resolve()
+    .then(fn)
+    .then(() => undefined)
+    .catch((error) => {
+      log(`warn agent-platform ${label} failed error=${String(error)}`);
+    });
+}
+
+function makeLogger() {
+  return (line: string) => {
+    // Keep console logging; OpenCode captures plugin output.
+    console.log(line);
+  };
+}
+
+function createStorageFallback(ctx: any) {
+  const mem = new Map<string, unknown>();
+  const storage = ctx?.storage;
+  return {
+    async get(key: string): Promise<unknown> {
+      if (storage && typeof storage.get === "function") {
+        try {
+          return await storage.get(key);
+        } catch {
+          // fall back
+        }
+      }
+      return mem.get(key);
+    },
+    async set(key: string, value: unknown): Promise<void> {
+      if (storage && typeof storage.set === "function") {
+        try {
+          await storage.set(key, value);
+          return;
+        } catch {
+          // fall back
+        }
+      }
+      mem.set(key, value);
+    },
+  };
+}
+
+function toIssueReport(issue: Issue, ts: number): AnyRecord {
+  const anyIssue = issue as AnyRecord;
+  return {
+    key: asString(anyIssue.key) ?? `issue:${asString(anyIssue.kind) ?? "other"}:${ts}`,
+    kind: asString(anyIssue.kind) ?? "other",
+    scope: asString(anyIssue.scope) ?? "model",
+    providerID: asString(anyIssue.providerID),
+    modelID: asString(anyIssue.modelID),
+    taskClass: asString(anyIssue.taskClass),
+    reason: asString(anyIssue.message) ?? asString(anyIssue.reason) ?? "issue reported",
+    until: asNumber(anyIssue.until) ?? ts + 60_000,
+  };
+}
+
+function buildHost(args: {
+  local: LocalManager;
+  daemon: ReturnType<typeof getDaemonClient>;
+  storage: { get(key: string): Promise<unknown>; set(key: string, value: unknown): Promise<void> };
+  ctx: any;
+  log: (line: string) => void;
+}): RouterHost {
+  const { local, daemon, storage, ctx, log } = args;
+
+  const host: RouterHost = {
+    async listModels(): Promise<readonly any[]> {
+      try {
+        if (ctx?.model?.list) {
+          const listed = await ctx.model.list();
+          if (Array.isArray(listed)) return listed as any[];
+          // Some SDK shapes return {items: []} or {models: []}
+          const rec = asRecord(listed);
+          const items = rec?.items ?? rec?.models ?? rec?.data;
+          if (Array.isArray(items)) return items as any[];
+        }
+      } catch (error) {
+        log(`warn agent-platform listModels failed error=${String(error)}`);
+      }
+      return [];
+    },
+
+    async listProviders(): Promise<readonly any[]> {
+      try {
+        if (ctx?.provider?.list) {
+          const listed = await ctx.provider.list();
+          if (Array.isArray(listed)) return listed as any[];
+          const rec = asRecord(listed);
+          const items = rec?.items ?? rec?.providers ?? rec?.data;
+          if (Array.isArray(items)) return items as any[];
+        }
+      } catch {
+        // ignore
+      }
+      return [];
+    },
+
+    async switchModel(sessionID: string, model: { providerID: string; id: string }): Promise<void> {
+      // OpenCode SDK: session.switchModel(sessionID, { providerID, modelID })
+      const modelRef = { providerID: model.providerID, modelID: model.id, id: model.id };
+      if (ctx?.session?.switchModel) {
+        await ctx.session.switchModel(sessionID, modelRef as any);
+        return;
+      }
+      // fallback: try update
+      if (ctx?.session?.update) {
+        await ctx.session.update(sessionID, { model: modelRef } as any);
+        return;
+      }
+      throw new Error("session.switchModel unavailable");
+    },
+
+    async getSession(sessionID: string): Promise<any> {
+      try {
+        if (ctx?.session?.get) {
+          const s = await ctx.session.get(sessionID);
+          const rec = asRecord(s);
+          if (!rec) return undefined;
+          // Normalize to router's SessionSnapshot shape.
+          const model = asRecord(rec.model);
+          const providerID = asString(model?.providerID) ?? asString(rec.providerID);
+          const id = asString(model?.id) ?? asString(model?.modelID) ?? asString(rec.modelID);
+          const tokensIn = asNumber(rec.tokensInput) ?? asNumber(asRecord(rec.tokens)?.input);
+          return {
+            agent: asString(rec.agent) ?? asString(asRecord(rec.agent)?.name),
+            parentID: asString(rec.parentID) ?? asString(rec.parentId),
+            model: providerID && id ? { providerID, id } : undefined,
+            tokensInput: tokensIn,
+          };
+        }
+      } catch {
+        // ignore
+      }
+      return undefined;
+    },
+
+    async ensureLocal(candidate: Candidate): Promise<boolean> {
+      if (candidate.baseURL) local.setBaseURL(candidate.baseURL);
+      return local.ensure(candidate.id);
+    },
+
+    async storageGet(key: string): Promise<unknown> {
+      return storage.get(key);
+    },
+
+    async storageSet(key: string, value: unknown): Promise<void> {
+      await storage.set(key, value);
+    },
+
+    now: () => nowMs(),
+    log,
+
+    async reportCooldown(keys: string[], assessment: unknown, ts: number): Promise<void> {
+      // No dedicated cooldown endpoint in daemon; best-effort report for observability.
+      await daemon.post("/api/cooldowns/report", { keys, assessment, now: ts });
+    },
+
+    async reportIssue(issue: Issue, ts: number): Promise<void> {
+      await daemon.post("/api/issues/report", toIssueReport(issue, ts));
+    },
+
+    async acquireLease(slot: string, sessionID: string, requestID: string, ttlMs: number) {
+      const res = await daemon.post<any>("/api/local/lease", { slot, sessionID, requestID, ttlMs });
+      if (!res || typeof res !== "object") return { granted: false, reason: "daemon_unavailable" };
+      return {
+        granted: Boolean((res as any).granted),
+        holder: asString((res as any).holder),
+        expiresAt: asNumber((res as any).expiresAt),
+        reason: asString((res as any).reason),
+      };
+    },
+
+    async renewLease(slot: string, requestID: string, ttlMs: number): Promise<void> {
+      await daemon.post("/api/local/lease/renew", { slot, requestID, ttlMs });
+    },
+
+    async releaseLease(slot: string, requestID: string): Promise<void> {
+      await daemon.post("/api/local/lease/release", { slot, requestID });
+    },
+
+    async reportDecision(decision: unknown): Promise<void> {
+      await daemon.post("/api/decisions", decision);
+    },
+
+    async reportCall(call: unknown): Promise<void> {
+      await daemon.post("/api/calls", call);
+    },
+  };
+
+  return host;
+}
+
+async function registerHook(
+  cleanups: Array<() => void | Promise<void>>,
+  log: (line: string) => void,
+  label: string,
+  fn: () => Promise<any>,
+): Promise<void> {
+  try {
+    const reg = await fn();
+    if (reg && typeof reg.dispose === "function") {
+      cleanups.push(() => reg.dispose());
+    } else if (typeof reg === "function") {
+      cleanups.push(reg);
+    }
+  } catch (error) {
+    log(`warn agent-platform ${label} registration failed error=${String(error)}`);
+  }
+}
 
 export default Plugin.define({
   id: "agent-platform",
-  async setup() {
-    console.log("info agent-platform plugin loaded (scaffold)");
-    return () => {
-      console.log("info agent-platform plugin unloaded");
+  async setup(ctx) {
+    const log = makeLogger();
+    const config = resolveConfig((ctx as any).options ?? {}, process.env);
+    const daemon = getDaemonClient({ log });
+
+    // Auto-start daemon first; router still works with fallback if unavailable.
+    await daemon.autoStartDaemon().catch((error) => {
+      log(`warn agent-platform daemon autostart error=${String(error)}`);
+    });
+
+    const local = new LocalManager({
+      baseURL: config.localBaseURL,
+      model: config.localModel,
+      lmsBin: config.lmsBin || undefined,
+      contextLength: config.lmsContextLength,
+      gpu: config.lmsGpu,
+      ttlSeconds: config.lmsTtlSeconds,
+      probeTimeoutMs: config.probeTimeoutMs,
+      startTimeoutMs: config.startTimeoutMs,
+      loadTimeoutMs: config.loadTimeoutMs,
+      log,
+    });
+
+    const storage = createStorageFallback(ctx);
+    const host = buildHost({ local, daemon, storage, ctx, log });
+    const router = new SmartRouter(config, host);
+
+    try {
+      await router.init();
+    } catch (error) {
+      log(`warn agent-platform router init failed error=${String(error)}`);
+    }
+
+    const cleanups: Array<() => void | Promise<void>> = [];
+
+    // Register agent profiles.
+    await registerHook(cleanups, log, "agent.transform", async () => {
+      if ((ctx as any).agent?.transform) {
+        return await (ctx as any).agent.transform((editor: any) => {
+          applyAgentProfiles(editor);
+        });
+      }
+      return undefined;
+    });
+    const activeLeases = new Map<string, { slot: string; requestID: string }>();
+
+    const trackLease = (sessionID: string, slot: string, requestID: string) => {
+      activeLeases.set(sessionID, { slot, requestID });
+    };
+    const releaseTrackedLease = async (sessionID: string) => {
+      const lease = activeLeases.get(sessionID);
+      if (!lease) return;
+      activeLeases.delete(sessionID);
+      await daemon.post("/api/local/lease/release", lease).catch(() => undefined);
+    };
+
+    // Wrap lease methods to track active leases for cleanup on session idle/end.
+    const origAcquire = host.acquireLease!.bind(host);
+    host.acquireLease = async (slot, sessionID, requestID, ttlMs) => {
+      const res = await origAcquire(slot, sessionID, requestID, ttlMs);
+      if (res.granted) trackLease(sessionID, slot, requestID);
+      return res;
+    };
+    const origRelease = host.releaseLease!.bind(host);
+    host.releaseLease = async (slot, requestID) => {
+      for (const [sid, lease] of activeLeases) {
+        if (lease.slot === slot && lease.requestID === requestID) activeLeases.delete(sid);
+      }
+      await origRelease(slot, requestID);
+    };
+
+    // Session hooks
+    await registerHook(cleanups, log, "session.context", async () =>
+      (ctx as any).session?.hook?.("context", (event: any) => guard(() => router.onContext(event), log, "session.context")),
+    );
+    await registerHook(cleanups, log, "session.prompt", async () =>
+      (ctx as any).session?.hook?.("prompt", (event: any) => guard(() => router.onPrompt(event), log, "session.prompt")),
+    );
+    await registerHook(cleanups, log, "session.retry", async () =>
+      (ctx as any).session?.hook?.("retry", (event: any) => guard(() => router.onRetry(event), log, "session.retry")),
+    );
+    await registerHook(cleanups, log, "session.http.response", async () =>
+      (ctx as any).session?.hook?.("http.response", (event: any) => guard(() => router.onHttpResponse(event), log, "session.http.response")),
+    );
+
+    // Tool hook
+    await registerHook(cleanups, log, "tool.execute.before", async () =>
+      (ctx as any).tool?.hook?.("execute.before", (event: any) => guard(() => router.onSubagentTool(event), log, "tool.execute.before")),
+    );
+
+    // Background event consumer
+    let stopped = false;
+    cleanups.push(() => {
+      stopped = true;
+    });
+
+    const eventLoop = (async () => {
+      try {
+        const sub = (ctx as any).event?.subscribe?.();
+        if (!sub || typeof sub[Symbol.asyncIterator] !== "function") return;
+        for await (const ev of sub as AsyncIterable<any>) {
+          if (stopped) break;
+          try {
+            const type = asString(ev?.type) ?? asString(ev?.event?.type) ?? "";
+            const data = asRecord(ev?.data) ?? asRecord(ev?.event) ?? asRecord(ev) ?? {};
+
+            if (type === "session.usage.recorded") {
+              const providerID = asString(data.providerID) ?? asString(asRecord(data.model)?.providerID) ?? "unknown";
+              const modelID = asString(data.modelID) ?? asString(asRecord(data.model)?.id) ?? asString(asRecord(data.model)?.modelID) ?? "unknown";
+              const usage = asRecord(data.usage) ?? data;
+              const call = {
+                id: asString(data.id) ?? randomUUID(),
+                sessionID: asString(data.sessionID),
+                taskID: asString(data.taskID),
+                agent: asString(data.agent),
+                requestKind: asString(data.requestKind) ?? "chat",
+                origin: asString(data.origin) ?? "plugin",
+                providerID,
+                modelID,
+                tier: (asString(data.tier) ?? "paid") as any,
+                inputTokens: asNumber(usage.inputTokens) ?? asNumber(usage.input_tokens) ?? 0,
+                outputTokens: asNumber(usage.outputTokens) ?? asNumber(usage.output_tokens) ?? 0,
+                reasoningTokens: asNumber(usage.reasoningTokens) ?? asNumber(usage.reasoning_tokens) ?? 0,
+                cacheReadTokens: asNumber(usage.cacheReadTokens) ?? asNumber(usage.cache_read_tokens) ?? 0,
+                cacheWriteTokens: asNumber(usage.cacheWriteTokens) ?? asNumber(usage.cache_write_tokens) ?? 0,
+                reportedCost: asNumber(data.reportedCost),
+                estimatedCost: asNumber(data.estimatedCost) ?? 0,
+                latencyMs: asNumber(data.latencyMs),
+                finishReason: asString(data.finishReason),
+                status: asString(data.status) ?? "ok",
+                errorKind: asString(data.errorKind),
+                startedAt: asNumber(data.startedAt) ?? nowMs(),
+                completedAt: asNumber(data.completedAt) ?? nowMs(),
+              };
+              await daemon.post("/api/calls", call);
+            } else if (type === "session.step.ended") {
+              // Step boundary observed; no daemon endpoint needed beyond usage/call reports.
+            } else if (type === "session.idle") {
+              const sessionID = asString(data.sessionID) ?? asString(asRecord(data.session)?.id);
+              if (sessionID) await releaseTrackedLease(sessionID);
+            } else if (type === "session.created") {
+              // no-op; router observes on prompt/context
+            } else if (type.startsWith("session.execution.")) {
+              const sessionID = asString(data.sessionID) ?? asString(asRecord(data.session)?.id);
+              if (sessionID && /(\.ended|\.completed|\.failed|\.cancelled|\.idle)$/.test(type)) {
+                await releaseTrackedLease(sessionID);
+              }
+              if (type.includes("usage") || data.usage) {
+                const providerID = asString(data.providerID) ?? asString(asRecord(data.model)?.providerID);
+                const modelID = asString(data.modelID) ?? asString(asRecord(data.model)?.id);
+                if (providerID && modelID) {
+                  const usage = asRecord(data.usage) ?? {};
+                  await daemon.post("/api/calls", {
+                    id: asString(data.id) ?? randomUUID(),
+                    sessionID,
+                    requestKind: asString(data.requestKind) ?? "execution",
+                    origin: asString(data.origin) ?? "plugin.event",
+                    providerID,
+                    modelID,
+                    tier: (asString(data.tier) ?? "paid") as any,
+                    inputTokens: asNumber(usage.inputTokens) ?? 0,
+                    outputTokens: asNumber(usage.outputTokens) ?? 0,
+                    reasoningTokens: asNumber(usage.reasoningTokens) ?? 0,
+                    cacheReadTokens: asNumber(usage.cacheReadTokens) ?? 0,
+                    cacheWriteTokens: asNumber(usage.cacheWriteTokens) ?? 0,
+                    estimatedCost: asNumber(data.estimatedCost) ?? 0,
+                    status: asString(data.status) ?? "ok",
+                    startedAt: asNumber(data.startedAt) ?? nowMs(),
+                    completedAt: asNumber(data.completedAt) ?? nowMs(),
+                  });
+                }
+              }
+            }
+          } catch (error) {
+            log(`warn agent-platform event handler failed error=${String(error)}`);
+          }
+        }
+      } catch (error) {
+        if (!stopped) log(`warn agent-platform event loop ended error=${String(error)}`);
+      }
+    })();
+
+    cleanups.push(async () => {
+      stopped = true;
+      try {
+        await Promise.race([eventLoop, new Promise((resolve) => setTimeout(resolve, 250))]);
+      } catch {
+        // ignore
+      }
+    });
+
+    const projectPath = asString((ctx as any).location?.directory) ?? process.cwd();
+    const executor = new TaskExecutor({ ctx, projectPath, daemonBaseUrl: daemon.baseURL });
+    executor.start();
+    cleanups.push(() => executor.stop());
+
+    log(`info agent-platform plugin ready daemon=${daemon.baseURL} local=${config.localFallback ? config.localModel : "off"}`);
+
+    return async () => {
+      for (const cleanup of cleanups.reverse()) {
+        try {
+          await cleanup();
+        } catch (error) {
+          log(`warn agent-platform cleanup failed error=${String(error)}`);
+        }
+      }
     };
   },
 });
+

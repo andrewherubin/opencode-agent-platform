@@ -10,18 +10,39 @@ import type {
   LeaseReleaseRequest,
   LeaseRenewRequest,
 } from "../shared/protocol.js";
-import { insertCall, insertDecision } from "./usage-service.js";
+import { insertCall, insertDecision, summarizeCalls } from "./usage-service.js";
+import {
+  dismissAlert,
+  evaluateUsageLimits,
+  listAlerts,
+  markAlertRead,
+  upsertUsageLimit,
+} from "./limits-service.js";
+import { DASHBOARD_HTML } from "./dashboard.js";
 import {
   acquireLease,
   clearCooldown,
   clearIssue,
   listCooldowns,
   listIssues,
+  upsertCooldown,
   releaseLease,
   renewLease,
   reportIssue,
   resolveIssue,
 } from "./router-service.js";
+import {
+  cancelTask,
+  claimTask,
+  createTask,
+  ensureProject,
+  getTask,
+  handoff,
+  listTasks,
+  readyTasks,
+  taskTree,
+  updateTaskStatus,
+} from "./task-service.js";
 
 export interface ApiContext {
   startedAt: number;
@@ -119,6 +140,70 @@ export async function handleRequest(
   const pathname = url.pathname;
 
   try {
+    if ((pathname === "/" || pathname === "/index.html") && method === "GET") {
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      res.end(DASHBOARD_HTML);
+      return;
+    }
+
+    if (pathname === "/api/usage/summary" && method === "GET") {
+      const since = asNumber(url.searchParams.get("since") ?? undefined);
+      const summary = summarizeCalls(db, since);
+      sendJson(res, 200, { summary });
+      return;
+    }
+
+    if (pathname === "/api/alerts" && method === "GET") {
+      const unread = url.searchParams.get("unread") === "1";
+      const items = listAlerts(db, unread);
+      sendJson(res, 200, { items });
+      return;
+    }
+
+    const alertReadMatch = pathname.match(/^\/api\/alerts\/([^/]+)\/read$/);
+    if (alertReadMatch && method === "POST") {
+      markAlertRead(db, alertReadMatch[1]);
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+
+    const alertDismissMatch = pathname.match(/^\/api\/alerts\/([^/]+)\/dismiss$/);
+    if (alertDismissMatch && method === "POST") {
+      dismissAlert(db, alertDismissMatch[1]);
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+
+    if (pathname === "/api/limits" && method === "POST") {
+      const body = await readJsonBody<{
+        source?: unknown;
+        providerID?: unknown;
+        window?: unknown;
+        percent?: unknown;
+        limited?: unknown;
+        resetsAt?: unknown;
+        raw?: unknown;
+      }>(req);
+      upsertUsageLimit(db, {
+        source: requireString(body.source, "source"),
+        providerID: asString(body.providerID),
+        window: requireString(body.window, "window"),
+        percent: requireNumber(body.percent, "percent"),
+        limited: body.limited === true,
+        resetsAt: requireNumber(body.resetsAt, "resetsAt"),
+        raw: body.raw,
+      });
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+
+    if (pathname === "/api/limits/evaluate" && method === "POST") {
+      const body = await readJsonBody<{ warnAt?: unknown; criticalAt?: unknown }>(req);
+      const created = evaluateUsageLimits(db, asNumber(body.warnAt) ?? 0.8, asNumber(body.criticalAt) ?? 0.95);
+      sendJson(res, 200, { created });
+      return;
+    }
+
     if (method === "GET" && pathname === "/api/health") {
       const body: HealthResponse = {
         status: "ok",
@@ -135,6 +220,24 @@ export async function handleRequest(
       const now = asNumber(url.searchParams.get("now") ?? undefined);
       const rows = listCooldowns(db, now);
       sendJson(res, 200, { items: rows, now: now ?? Date.now() });
+      return;
+    }
+
+    if (pathname === "/api/cooldowns/report" && method === "POST") {
+      const body = await readJsonBody<{
+        key?: unknown;
+        scope?: unknown;
+        reason?: unknown;
+        until?: unknown;
+        hits?: unknown;
+      }>(req);
+      const key = requireString(body.key, "key");
+      const scope = asString(body.scope) ?? "model";
+      const reason = asString(body.reason) ?? "reported";
+      const until = requireNumber(body.until, "until");
+      const hits = asNumber(body.hits);
+      upsertCooldown(db, { key, scope, reason, until, hits });
+      sendJson(res, 200, { ok: true, key });
       return;
     }
 
@@ -284,8 +387,136 @@ export async function handleRequest(
       return;
     }
 
+    // Task & project endpoints
+    if (pathname === "/api/projects" && method === "POST") {
+      const body = await readJsonBody<{ path?: unknown; name?: unknown }>(req);
+      const projectPath = requireString(body.path, "path");
+      const project = ensureProject(db, projectPath, asString(body.name));
+      sendJson(res, 200, { project });
+      return;
+    }
+
+    if (pathname === "/api/projects" && method === "GET") {
+      const rows = db.prepare("SELECT * FROM projects ORDER BY created_at DESC").all();
+      sendJson(res, 200, { items: rows });
+      return;
+    }
+
+    if (pathname === "/api/handoff" && method === "POST") {
+      const body = await readJsonBody<{ projectPath?: unknown; goal?: unknown; title?: unknown; agent?: unknown; budget?: unknown }>(req);
+      const projectPath = requireString(body.projectPath, "projectPath");
+      const goal = requireString(body.goal, "goal");
+      const task = handoff(db, {
+        projectPath,
+        goal,
+        title: asString(body.title),
+        agent: asString(body.agent),
+        budget: body.budget,
+      });
+      sendJson(res, 201, { task });
+      return;
+    }
+
+    if (pathname === "/api/tasks" && method === "POST") {
+      const body = await readJsonBody<{
+        projectPath?: unknown;
+        goal?: unknown;
+        title?: unknown;
+        agent?: unknown;
+        parentTaskID?: unknown;
+        dependsOn?: unknown;
+        priority?: unknown;
+        scope?: unknown;
+        acceptance?: unknown;
+        budget?: unknown;
+        policy?: unknown;
+      }>(req);
+      const projectPath = requireString(body.projectPath, "projectPath");
+      const goal = requireString(body.goal, "goal");
+      const task = createTask(db, {
+        projectPath,
+        goal,
+        title: asString(body.title),
+        agent: asString(body.agent),
+        parentTaskID: asString(body.parentTaskID),
+        dependsOn: Array.isArray(body.dependsOn) ? (body.dependsOn as string[]) : undefined,
+        priority: asNumber(body.priority),
+        scope: body.scope,
+        acceptance: body.acceptance,
+        budget: body.budget,
+        policy: body.policy,
+      });
+      sendJson(res, 201, { task });
+      return;
+    }
+
+    if (pathname === "/api/tasks" && method === "GET") {
+      const projectPath = asString(url.searchParams.get("projectPath") ?? undefined);
+      const status = asString(url.searchParams.get("status") ?? undefined);
+      const rootTaskID = asString(url.searchParams.get("rootTaskID") ?? undefined);
+      const items = listTasks(db, { projectPath, status, rootTaskID });
+      sendJson(res, 200, { items });
+      return;
+    }
+
+    if (pathname === "/api/tasks/ready" && method === "GET") {
+      const projectPath = asString(url.searchParams.get("projectPath") ?? undefined);
+      const items = readyTasks(db, projectPath);
+      sendJson(res, 200, { items });
+      return;
+    }
+
+    const taskMatch = pathname.match(/^\/api\/tasks\/([^/]+)$/);
+    if (taskMatch && method === "GET") {
+      const task = getTask(db, taskMatch[1]);
+      if (!task) {
+        sendError(res, 404, "not_found", "Task not found");
+        return;
+      }
+      sendJson(res, 200, { task });
+      return;
+    }
+
+    const taskTreeMatch = pathname.match(/^\/api\/tasks\/([^/]+)\/tree$/);
+    if (taskTreeMatch && method === "GET") {
+      const items = taskTree(db, taskTreeMatch[1]);
+      sendJson(res, 200, { items });
+      return;
+    }
+
+    const taskStatusMatch = pathname.match(/^\/api\/tasks\/([^/]+)\/status$/);
+    if (taskStatusMatch && method === "POST") {
+      const body = await readJsonBody<{ status?: unknown; result?: unknown }>(req);
+      const status = requireString(body.status, "status");
+      const task = updateTaskStatus(db, taskStatusMatch[1], status, body.result);
+      if (!task) {
+        sendError(res, 404, "not_found", "Task not found");
+        return;
+      }
+      sendJson(res, 200, { task });
+      return;
+    }
+
+    const taskClaimMatch = pathname.match(/^\/api\/tasks\/([^/]+)\/claim$/);
+    if (taskClaimMatch && method === "POST") {
+      const task = claimTask(db, taskClaimMatch[1]);
+      if (!task) {
+        sendError(res, 409, "not_claimable", "Task not claimable");
+        return;
+      }
+      sendJson(res, 200, { task });
+      return;
+    }
+
+    const taskCancelMatch = pathname.match(/^\/api\/tasks\/([^/]+)\/cancel$/);
+    if (taskCancelMatch && method === "POST") {
+      cancelTask(db, taskCancelMatch[1]);
+      const task = getTask(db, taskCancelMatch[1]);
+      sendJson(res, 200, { task });
+      return;
+    }
+
     if (pathname.startsWith("/api/")) {
-      // Known area but no match
       if (method !== "GET" && method !== "POST") {
         methodNotAllowed(res);
         return;
