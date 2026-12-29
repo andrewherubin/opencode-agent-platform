@@ -12,6 +12,8 @@ export interface OpencodeRunInput {
   path?: string;
   agent?: string;
   model?: string;
+  /** Platform task ID, exported so the plugin can avoid tracking the same prompt twice. */
+  taskID?: string;
   timeoutMs?: number;
   timeout?: number;
   format?: "json" | "default" | "plain";
@@ -79,7 +81,7 @@ export async function runOpencode(input: OpencodeRunInput): Promise<OpencodeRunR
 
   const projectPath = input.projectPath ?? input.cwd ?? input.directory ?? input.path ?? process.cwd();
   const format = input.format === "plain" ? "default" : (input.format ?? "json");
-  const args: string[] = ["run", "--standalone", "--format", format];
+  const args: string[] = ["run", "--standalone", "--auto", "--format", format];
   if (input.agent) args.push("--agent", input.agent);
   if (input.model) args.push("--model", input.model);
   args.push(input.prompt);
@@ -92,7 +94,10 @@ export async function runOpencode(input: OpencodeRunInput): Promise<OpencodeRunR
     const useShell = process.platform === "win32" && /\.(cmd|bat|ps1)$/i.test(binary);
     const child = spawn(binary, args, {
       cwd: projectPath,
-      env: process.env,
+      env: {
+        ...process.env,
+        ...(input.taskID ? { QUARTERDECK_TASK_ID: input.taskID } : {}),
+      },
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
       shell: useShell,

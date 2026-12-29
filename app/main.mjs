@@ -1,7 +1,8 @@
-import { app, BrowserWindow, Tray, Menu, nativeImage, shell } from "electron";
+import { app, BrowserWindow, Tray, Menu, nativeImage, shell, ipcMain } from "electron";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
+import https from "node:https";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -43,6 +44,31 @@ function platformHome() {
     return path.join(userHome, ".local", "share", "quarterdeck");
   } catch {
     return process.env.AGENT_PLATFORM_HOME || process.cwd();
+  }
+}
+
+/** Keep the OpenCode plugin in sync with the plugin bundled in this app. */
+function ensureOpencodePlugin() {
+  try {
+    if (!isPackaged) return;
+    const source = resolveDist("plugin.js");
+    if (!fs.existsSync(source)) return;
+    const configDir = process.env.OPENCODE_CONFIG_DIR || path.join(os.homedir(), ".config", "opencode");
+    const pluginDir = process.env.OPENCODE_PLUGIN_DIR || path.join(configDir, "plugins");
+    const target = path.join(pluginDir, "quarterdeck.js");
+    const sourceBytes = fs.readFileSync(source);
+    let current = null;
+    try {
+      current = fs.readFileSync(target);
+    } catch {
+      // not installed yet
+    }
+    if (current && current.equals(sourceBytes)) return;
+    fs.mkdirSync(pluginDir, { recursive: true });
+    fs.writeFileSync(target, sourceBytes);
+    dlog("info", "plugin.synced", "Updated OpenCode plugin", { target, bytes: sourceBytes.length });
+  } catch (error) {
+    dlog("warn", "plugin.sync_failed", "Could not sync OpenCode plugin", {}, error);
   }
 }
 
@@ -199,6 +225,7 @@ async function ensureDaemon() {
     ...process.env,
     AGENT_PLATFORM_HOME: home,
     AGENT_PLATFORM_PORT: String(PORT),
+    AGENT_PLATFORM_VERSION: app.getVersion(),
   };
 
   dlog("info", "daemon.spawning", "starting daemon", { nodeBin, daemonEntry, port: PORT });
@@ -250,6 +277,199 @@ async function ensureDaemon() {
   return { ok: true };
 }
 
+function sendUpdateProgress(progress) {
+  try {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    mainWindow.webContents.send("quarterdeck:update-progress", progress);
+  } catch {
+    // ignore
+  }
+}
+
+function isAllowedUpdateHost(hostname) {
+  return hostname === "github.com" || hostname === "api.github.com" || hostname === "objects.githubusercontent.com";
+}
+
+function downloadFile(url, dest, onProgress) {
+  return new Promise((resolve, reject) => {
+    const attempt = (currentUrl, redirectsLeft) => {
+      let parsed;
+      try {
+        parsed = new URL(currentUrl);
+      } catch {
+        reject(new Error("invalid_update_url"));
+        return;
+      }
+      if (parsed.protocol !== "https:" || !isAllowedUpdateHost(parsed.hostname)) {
+        reject(new Error("update_url_not_allowed"));
+        return;
+      }
+      const req = https.get(
+        currentUrl,
+        { headers: { "User-Agent": "quarterdeck-updater", Accept: "application/octet-stream" } },
+        (res) => {
+          const status = res.statusCode ?? 0;
+          if (status >= 300 && status < 400 && res.headers.location) {
+            res.resume();
+            if (redirectsLeft <= 0) {
+              reject(new Error("too_many_redirects"));
+              return;
+            }
+            attempt(new URL(res.headers.location, currentUrl).toString(), redirectsLeft - 1);
+            return;
+          }
+          if (status !== 200) {
+            res.resume();
+            reject(new Error(`download_http_${status}`));
+            return;
+          }
+          const total = Number(res.headers["content-length"]) || 0;
+          const out = fs.createWriteStream(dest);
+          let received = 0;
+          let lastReport = 0;
+          let settled = false;
+          const fail = (error) => {
+            if (settled) return;
+            settled = true;
+            try {
+              out.destroy();
+            } catch {
+              // ignore
+            }
+            try {
+              res.destroy();
+            } catch {
+              // ignore
+            }
+            reject(error);
+          };
+          res.on("data", (chunk) => {
+            received += chunk.length;
+            const now = Date.now();
+            if (now - lastReport >= 200) {
+              lastReport = now;
+              onProgress(received, total);
+            }
+          });
+          res.on("error", fail);
+          out.on("error", fail);
+          out.on("finish", () => {
+            if (settled) return;
+            settled = true;
+            out.close(() => {
+              onProgress(received, total);
+              resolve({ bytes: received, total });
+            });
+          });
+          res.pipe(out);
+        },
+      );
+      req.on("error", reject);
+      req.setTimeout(30000, () => {
+        req.destroy(new Error("download_timeout"));
+      });
+    };
+    attempt(url, 5);
+  });
+}
+
+let updateInstallInProgress = false;
+
+async function installUpdateInPlace() {
+  if (updateInstallInProgress) return { ok: false, error: "update_already_in_progress" };
+  if (!app.isPackaged) return { ok: false, error: "in_app_update_requires_packaged_app" };
+  if (process.platform !== "win32") return { ok: false, error: "in_app_update_unsupported_platform" };
+  updateInstallInProgress = true;
+  let dir = "";
+  let scheduled = false;
+  try {
+    const res = await httpGet(`${BASE_URL}/api/update/check`);
+    if (res.status !== 200) return { ok: false, error: `update_check_http_${res.status}` };
+    let info;
+    try {
+      info = JSON.parse(res.data);
+    } catch {
+      return { ok: false, error: "update_check_invalid_json" };
+    }
+    if (!info?.updateAvailable) return { ok: false, error: "no_update_available" };
+    const assets = Array.isArray(info.assets) ? info.assets : [];
+    const asset = assets.find((item) => item && typeof item.url === "string" && /\.exe$/i.test(String(item.name ?? "")));
+    if (!asset) return { ok: false, error: "update_asset_not_found" };
+    let parsed;
+    try {
+      parsed = new URL(asset.url);
+    } catch {
+      return { ok: false, error: "invalid_update_url" };
+    }
+    if (parsed.protocol !== "https:" || !isAllowedUpdateHost(parsed.hostname)) {
+      return { ok: false, error: "update_url_not_allowed" };
+    }
+    const fileName = path.basename(String(asset.name));
+    if (!/\.exe$/i.test(fileName)) return { ok: false, error: "invalid_update_file" };
+    dir = path.join(app.getPath("temp"), "quarterdeck-updates");
+    fs.mkdirSync(dir, { recursive: true });
+    const dest = path.join(dir, fileName);
+    try {
+      fs.rmSync(dest, { force: true });
+    } catch {
+      // ignore
+    }
+    dlog("info", "updater.downloading", "Downloading update installer", {
+      version: info.latestVersion,
+      asset: fileName,
+      size: asset.size,
+    });
+    sendUpdateProgress({ stage: "download", received: 0, total: Number(asset.size) || 0 });
+    const downloaded = await downloadFile(asset.url, dest, (received, total) => {
+      const reportedTotal = total || Number(asset.size) || 0;
+      sendUpdateProgress({
+        stage: "download",
+        received,
+        total: reportedTotal,
+        percent: reportedTotal > 0 ? Math.min(100, Math.round((received / reportedTotal) * 100)) : undefined,
+      });
+    });
+    if (Number(asset.size) > 0 && downloaded.bytes !== Number(asset.size)) {
+      try {
+        fs.rmSync(dest, { force: true });
+      } catch {
+        // ignore
+      }
+      return { ok: false, error: "update_size_mismatch" };
+    }
+    sendUpdateProgress({ stage: "installing", version: info.latestVersion });
+    dlog("info", "updater.installing", "Launching installer silently for in-place upgrade", {
+      version: info.latestVersion,
+      installer: dest,
+    });
+    const child = spawn(dest, ["/S", "--updated", "--force-run"], {
+      detached: true,
+      stdio: "ignore",
+      windowsHide: true,
+    });
+    await new Promise((resolveDone, reject) => {
+      child.once("error", reject);
+      child.once("spawn", () => {
+        child.unref();
+        resolveDone();
+      });
+    });
+    setTimeout(() => {
+      quitting = true;
+      app.quit();
+    }, 500);
+    scheduled = true;
+    return { ok: true, version: info.latestVersion, installer: fileName };
+  } catch (error) {
+    dlog("error", "updater.failed", "In-place update failed", {}, error);
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  } finally {
+    if (!scheduled) updateInstallInProgress = false;
+  }
+}
+
+ipcMain.handle("quarterdeck:update-install", () => installUpdateInPlace());
+
 function showError(msg) {
   if (!mainWindow) return;
   const logsDir = path.join(platformHome(), "logs");
@@ -277,6 +497,7 @@ function createWindow() {
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
+      preload: path.join(__dirname, "preload.cjs"),
     },
   });
   dlog("info", "window.created", "Main window created", { baseURL: BASE_URL });
@@ -357,6 +578,7 @@ if (!gotLock) {
 
   app.whenReady().then(async () => {
     dlog("info", "app.ready", "Desktop app ready", { version: app.getVersion(), isPackaged, port: PORT });
+    ensureOpencodePlugin();
     createTray();
     createWindow();
     const result = await ensureDaemon();

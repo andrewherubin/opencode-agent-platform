@@ -12,6 +12,8 @@ Self-hosted agent platform built on top of OpenCode V2.
 - **Durable logs & agent bugfixes**: JSONL logs for daemon, executor, plugin, and desktop; filter,
   export, or turn log evidence into an agent task that fixes the bug and opens a PR. See
   [docs/BUGFIX-WORKFLOW.md](docs/BUGFIX-WORKFLOW.md).
+- **In-place updates**: the desktop app's Settings page downloads a new release and launches the NSIS
+  installer silently (`/S --updated --force-run`), then restarts itself. No manual installer run needed.
 
 ## Status
 

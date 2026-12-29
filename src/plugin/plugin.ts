@@ -6,7 +6,6 @@ import { getDaemonClient } from "./daemon-client.js";
 import { LocalManager } from "./local.js";
 import { SmartRouter, type RouterHost } from "./router.js";
 import { applyAgentProfiles } from "./agents.js";
-import { TaskExecutor } from "./task-executor.js";
 import { registerPlatformTools } from "./tools.js";
 import { pollUsageLimits } from "./usage-limits.js";
 import { LogForwarder } from "./log-forwarder.js";
@@ -135,15 +134,15 @@ function buildHost(args: {
     },
 
     async switchModel(sessionID: string, model: { providerID: string; id: string }): Promise<void> {
-      // OpenCode SDK: session.switchModel(sessionID, { providerID, modelID })
-      const modelRef = { providerID: model.providerID, modelID: model.id, id: model.id };
+      // OpenCode V2 plugin API takes a single object input.
+      const modelRef = { id: model.id, providerID: model.providerID };
       if (ctx?.session?.switchModel) {
-        await ctx.session.switchModel(sessionID, modelRef as any);
+        await ctx.session.switchModel({ sessionID, model: modelRef } as any);
         return;
       }
-      // fallback: try update
+      // fallback for older hosts
       if (ctx?.session?.update) {
-        await ctx.session.update(sessionID, { model: modelRef } as any);
+        await ctx.session.update({ sessionID, model: modelRef } as any);
         return;
       }
       throw new Error("session.switchModel unavailable");
@@ -152,7 +151,8 @@ function buildHost(args: {
     async getSession(sessionID: string): Promise<any> {
       try {
         if (ctx?.session?.get) {
-          const s = await ctx.session.get(sessionID);
+          // OpenCode V2 plugin API takes a single object input.
+          const s = await ctx.session.get({ sessionID } as any);
           const rec = asRecord(s);
           if (!rec) return undefined;
           // Normalize to router's SessionSnapshot shape.
@@ -161,8 +161,9 @@ function buildHost(args: {
           const id = asString(model?.id) ?? asString(model?.modelID) ?? asString(rec.modelID);
           const tokensIn = asNumber(rec.tokensInput) ?? asNumber(asRecord(rec.tokens)?.input);
           const metadata = asRecord(rec.metadata);
+          const agentValue = rec.agent;
           return {
-            agent: asString(rec.agent) ?? asString(asRecord(rec.agent)?.name),
+            agent: asString(agentValue) ?? asString(asRecord(agentValue)?.id) ?? asString(asRecord(agentValue)?.name),
             parentID: asString(rec.parentID) ?? asString(rec.parentId),
             model: providerID && id ? { providerID, id } : undefined,
             tokensInput: tokensIn,
@@ -368,19 +369,43 @@ export default Plugin.define({
 
     // Track OpenCode-originated prompts as platform tasks (origin=opencode; never executed by daemon executor).
     const opencodeSessions = new Map<string, { taskID: string; messageID?: string; child: boolean }>();
+    const DAEMON_TASK_ID = process.env.QUARTERDECK_TASK_ID;
+    const subagentPrefix = /^You are a subagent spawned by another session\.\s*/i;
     const ensureOpencodeTask = async (event: any): Promise<void> => {
       try {
+        // Prompts started by the daemon executor already have a task; do not create a duplicate.
+        if (DAEMON_TASK_ID) return;
         const sid = asString(event?.sessionID);
         if (!sid) return;
         const messageID = asString(event?.messageID);
         const existing = opencodeSessions.get(sid);
         if (existing && (!messageID || existing.messageID === messageID)) return;
         const snapshot = await host.getSession?.(sid);
-        const isChild = Boolean(snapshot?.parentID);
-        const text = typeof event?.prompt?.text === "string" ? event.prompt.text : "";
-        if (!text.trim()) return;
-        const agent = snapshot?.agent ?? "orchestrator";
-        const parent = isChild && snapshot?.parentID ? opencodeSessions.get(snapshot.parentID) : undefined;
+        const rawText = typeof event?.prompt?.text === "string" ? event.prompt.text : "";
+        if (!rawText.trim()) return;
+        const isPrefixedChild = subagentPrefix.test(rawText);
+        const text = rawText.replace(subagentPrefix, "").trim() || rawText.trim();
+        const isChild = isPrefixedChild || Boolean(snapshot?.parentID);
+        const agent = snapshot?.agent ?? (isChild ? "general" : "orchestrator");
+        const parentKey = snapshot?.parentID;
+        let parent = isChild && parentKey ? opencodeSessions.get(parentKey) : undefined;
+        if (!parent && isChild && parentKey) {
+          // Parent may predate a plugin reload: look up its tracked task by session ID in the daemon.
+          try {
+            const listed = await daemon.get<{ items?: Array<{ id: string; policy?: string }> }>("/api/tasks");
+            const match = (listed?.items ?? []).find((task) => {
+              try {
+                const policy = JSON.parse(task.policy || "{}") as { sessionID?: string };
+                return policy.sessionID === parentKey;
+              } catch {
+                return false;
+              }
+            });
+            if (match?.id) parent = { taskID: match.id, child: false };
+          } catch {
+            // ignore lookup failure
+          }
+        }
         const res = await daemon.post<any>("/api/tasks", {
           projectPath,
           goal: text.slice(0, 8000),
@@ -397,16 +422,17 @@ export default Plugin.define({
         // never break prompting
       }
     };
-    const completeOpencodeTask = async (sessionID: string): Promise<void> => {
+    const finishOpencodeTask = async (sessionID: string, status: "completed" | "failed", result?: unknown): Promise<void> => {
       const entry = opencodeSessions.get(sessionID);
       if (!entry) return;
       opencodeSessions.delete(sessionID);
       try {
-        await daemon.post(`/api/tasks/${entry.taskID}/status`, { status: "completed" });
+        await daemon.post(`/api/tasks/${entry.taskID}/status`, { status, ...(result !== undefined ? { result } : {}) });
       } catch {
         // ignore
       }
     };
+    const completeOpencodeTask = (sessionID: string): Promise<void> => finishOpencodeTask(sessionID, "completed");
 
 
     // Background event consumer
@@ -462,6 +488,17 @@ export default Plugin.define({
                 await releaseTrackedLease(sessionID);
                 await completeOpencodeTask(sessionID);
               }
+            } else if (type === "session.execution.succeeded") {
+              const sessionID = asString(data.sessionID) ?? asString(asRecord(data.session)?.id);
+              if (sessionID) await completeOpencodeTask(sessionID);
+            } else if (type === "session.execution.failed" || type === "session.execution.interrupted") {
+              const sessionID = asString(data.sessionID) ?? asString(asRecord(data.session)?.id);
+              if (sessionID) {
+                await releaseTrackedLease(sessionID);
+                const error = asRecord(data.error);
+                const reason = asString(error?.message) ?? type;
+                await finishOpencodeTask(sessionID, "failed", { reason });
+              }
             } else if (type === "session.created") {
               // no-op; router observes on prompt/context
             } else if (type.startsWith("session.execution.")) {
@@ -514,14 +551,13 @@ export default Plugin.define({
     });
 
     try {
-      registerPlatformTools(ctx, { projectPath });
+      registerPlatformTools(ctx, {
+        projectPath,
+        taskIDForSession: (sessionID: string) => opencodeSessions.get(sessionID)?.taskID,
+      });
     } catch (error) {
       log(`warn agent-platform tool registration failed error=${String(error)}`);
     }
-
-    const executor = new TaskExecutor({ ctx, projectPath, daemonBaseUrl: daemon.baseURL });
-    executor.start();
-    cleanups.push(() => executor.stop());
 
     // Periodic usage-limits reporting + daemon-side evaluation (best-effort).
     const limitsTimer = setInterval(() => {

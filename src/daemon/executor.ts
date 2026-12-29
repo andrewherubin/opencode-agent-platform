@@ -28,6 +28,7 @@ export interface ExecutorOptions {
     projectPath: string;
     agent?: string;
     model?: string;
+    taskID?: string;
     timeoutMs?: number;
     logger?: Logger;
     onEvent?: (event: unknown, raw: string) => void;
@@ -50,6 +51,7 @@ export class Executor {
     projectPath: string;
     agent?: string;
     model?: string;
+    taskID?: string;
     timeoutMs?: number;
     logger?: Logger;
     onEvent?: (event: unknown, raw: string) => void;
@@ -139,6 +141,7 @@ export class Executor {
         projectPath,
         agent: task.agent ?? this.agent,
         model: this.model,
+        taskID: task.id,
         timeoutMs: this.timeoutMs,
         logger: this.logger.child("opencode"),
         onEvent: (event) => this.recordProgress(task.id, event),

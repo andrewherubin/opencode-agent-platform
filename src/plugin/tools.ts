@@ -4,6 +4,8 @@ import { getDaemonClient } from "./daemon-client.js";
 
 export interface PlatformToolsOptions {
   projectPath: string;
+  /** Resolve the platform task tracked for an OpenCode session (used to link delegated child tasks). */
+  taskIDForSession?: (sessionID: string) => string | undefined;
 }
 
 const TaskSpec = Schema.Struct({
@@ -26,7 +28,7 @@ const WaitInput = Schema.Struct({
 });
 
 const FinishInput = Schema.Struct({
-  taskID: Schema.String,
+  taskID: Schema.optional(Schema.String),
   status: Schema.Union([Schema.Literal("completed"), Schema.Literal("failed"), Schema.Literal("cancelled")]),
   summary: Schema.optional(Schema.String),
 });
@@ -65,14 +67,17 @@ export function registerPlatformTools(ctx: any, options: PlatformToolsOptions): 
       description:
         "Create one or more child tasks for the platform orchestrator. Returns task IDs. The platform scheduler runs them with appropriate agents and models.",
       input: DelegateInput,
-      execute: async (input: any) => {
+      execute: async (input: any, context?: any) => {
         const created: string[] = [];
+        const sessionID = typeof context?.sessionID === "string" ? context.sessionID : undefined;
+        const parentTaskID = sessionID ? options.taskIDForSession?.(sessionID) : undefined;
         for (const spec of input.tasks ?? []) {
           const res = await postJson("/api/tasks", {
             projectPath,
             goal: spec.goal,
             title: spec.title,
             agent: spec.agent ?? "coder",
+            parentTaskID,
             scope: spec.scope,
             acceptance: spec.acceptance,
             dependsOn: spec.dependsOn,
@@ -115,8 +120,11 @@ export function registerPlatformTools(ctx: any, options: PlatformToolsOptions): 
       name: "platform_finish",
       description: "Mark a platform task as completed/failed/cancelled with an optional summary.",
       input: FinishInput,
-      execute: async (input: any) => {
-        const res = await fetch(`${daemonBase()}/api/tasks/${input.taskID}/status`, {
+      execute: async (input: any, context?: any) => {
+        const sessionID = typeof context?.sessionID === "string" ? context.sessionID : undefined;
+        const taskID = input.taskID || (sessionID ? options.taskIDForSession?.(sessionID) : undefined);
+        if (!taskID) throw new Error("platform_finish: taskID is required");
+        const res = await fetch(`${daemonBase()}/api/tasks/${taskID}/status`, {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ status: input.status, result: { summary: input.summary } }),

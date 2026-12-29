@@ -2,6 +2,7 @@ import http from "node:http";
 import fs, { mkdirSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { openDatabase } from "./db.js";
 import { handleRequest } from "./api.js";
 import { serveStatic } from "./static.js";
@@ -39,13 +40,28 @@ function migrateLegacyHome(newHome: string): void {
 }
 
 function readVersion(): string {
+  const fromEnv = (process.env.AGENT_PLATFORM_VERSION ?? "").trim();
+  if (fromEnv) return fromEnv;
+  const candidates: string[] = [];
   try {
-    const pkgPath = path.resolve(process.cwd(), "package.json");
-    const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8")) as { version?: string };
-    return pkg.version || "0.3.0";
+    candidates.push(fileURLToPath(new URL("../package.json", import.meta.url)));
   } catch {
-    return "0.3.0";
+    // ignore
   }
+  candidates.push(path.resolve(process.cwd(), "package.json"));
+  const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
+  if (typeof resourcesPath === "string") {
+    candidates.push(path.join(resourcesPath, "package.json"));
+  }
+  for (const pkgPath of candidates) {
+    try {
+      const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8")) as { version?: string };
+      if (pkg.version) return pkg.version;
+    } catch {
+      // try next candidate
+    }
+  }
+  return "0.0.0";
 }
 
 const home = platformHome();

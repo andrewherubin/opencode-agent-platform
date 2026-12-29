@@ -33,6 +33,11 @@ Base: `http://127.0.0.1:4097`
 ## Update
 - `GET /api/update/check` → `{ currentVersion, latestVersion, updateAvailable, url, publishedAt, assets: [{ name, size, url }] }`
   - Fetches GitHub releases (`HELM_REPO` env, default `andrewherubin/quarterdeck`); never throws (returns `error` field on failure).
+  - `currentVersion` comes from the daemon process (`AGENT_PLATFORM_VERSION`, the app's `package.json`, or the build).
+- In-place upgrade (desktop): the Electron preload exposes `window.quarterdeck.updater.install()` and
+  `onProgress(cb)`. The shell downloads the release `.exe` from the check result, verifies its size, runs it
+  with `/S --updated --force-run` (NSIS in-place update), and quits so the installer can relaunch the app.
+  Browsers have no desktop bridge and fall back to opening the installer download URL.
 
 ## OpenCode-originated tasks
 - Tasks created by the OpenCode plugin include `policy.origin = "opencode"`. The daemon executor MUST NOT claim tasks whose `policy.origin === "opencode"`.

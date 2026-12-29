@@ -592,13 +592,46 @@ function SettingsPage({health, healthErr}: any) {
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
   const [checking, setChecking] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [installing, setInstalling] = useState(false);
+  const [updateProgress, setUpdateProgress] = useState<any>(null);
+  const [updateMsg, setUpdateMsg] = useState<{kind:"ok"|"error"; text:string}|null>(null);
+  const desktopUpdater = (typeof window !== "undefined" && (window as any).quarterdeck?.updater) || null;
 
   useEffect(() => { (async () => { try { const r = await getJson<{settings: Settings}>("/api/settings"); setSettings(r.settings || {}); } catch {} })(); }, []);
   async function loadUpdate() { setChecking(true); try { const u = await getJson<UpdateInfo>("/api/update/check"); setUpdate(u); } catch (e) { setUpdate({ error: String(e) }); } finally { setChecking(false); } }
   useEffect(() => { loadUpdate(); }, []);
+  useEffect(() => {
+    if (!desktopUpdater?.onProgress) return;
+    const off = desktopUpdater.onProgress((progress: any) => {
+      setUpdateProgress(progress);
+      if (progress?.stage === "installing") setUpdateMsg({ kind: "ok", text: "Installing update — Quarterdeck will restart automatically." });
+    });
+    return () => { if (typeof off === "function") off(); };
+  }, [desktopUpdater]);
   async function save(e: React.FormEvent) { e.preventDefault(); setSaving(true); setMsg(null); try { const r = await putJson<{settings: Settings}>("/api/settings", settings); setSettings(r.settings || settings); setMsg({kind:"ok", text:"Settings saved"}); } catch (err) { setMsg({kind:"error", text:String(err)}); } finally { setSaving(false); } }
+  async function installUpdate() {
+    setUpdateMsg(null);
+    if (!desktopUpdater?.install) { window.open(downloadUrl, "_blank"); return; }
+    setInstalling(true); setUpdateProgress(null);
+    try {
+      const r = await desktopUpdater.install();
+      if (!r?.ok) setUpdateMsg({ kind: "error", text: `Update failed: ${r?.error || "unknown error"}` });
+      else setUpdateMsg({ kind: "ok", text: `Downloading Quarterdeck ${r.version || ""}...` });
+    } catch (err) { setUpdateMsg({ kind: "error", text: String(err) }); } finally { setInstalling(false); }
+  }
 
   const downloadUrl = update?.assets?.[0]?.url || update?.url;
+  const progressPercent = updateProgress?.stage === "download" ? updateProgress?.percent : undefined;
+  const updateBusy = installing || updateProgress?.stage === "download" || updateProgress?.stage === "installing";
+  const installLabel = updateProgress?.stage === "installing"
+    ? "Installing update..."
+    : progressPercent !== undefined
+      ? `Downloading update... ${progressPercent}%`
+      : installing
+        ? "Starting update..."
+        : desktopUpdater?.install
+          ? "Install update"
+          : `Download installer${update?.assets?.[0]?.name ? ` (${update.assets[0].name})` : ""}`;
   return (
     <div className="grid" style={{gap:16}}>
       <div className="grid twoEven">
@@ -622,13 +655,15 @@ function SettingsPage({health, healthErr}: any) {
 
         <div className="grid" style={{gap:16, alignContent:"start"}}>
           <div className="card">
-            <div className="cardHeader"><div><h2 className="cardTitle">Updates</h2><p className="cardSub">Check GitHub releases for a newer installer.</p></div><button className="btn ghost" onClick={loadUpdate} disabled={checking}>{checking ? "Checking..." : "Check again"}</button></div>
+            <div className="cardHeader"><div><h2 className="cardTitle">Updates</h2><p className="cardSub">Check GitHub releases and install new versions in place from the desktop app.</p></div><button className="btn ghost" onClick={loadUpdate} disabled={checking || updateBusy}>{checking ? "Checking..." : "Check again"}</button></div>
             {update?.error && <div className="msg error">{update.error}</div>}
             {update && !update.error && (
               <div className="list">
                 <div className="listItem"><div className="statLabel">Installed</div><div className="listMeta">{update.currentVersion}</div></div>
                 <div className="listItem"><div className="statLabel">Latest</div><div className="listMeta">{update.latestVersion || "unknown"}</div><div style={{marginTop:8}}>{update.updateAvailable ? <span className="pill warn">Update available</span> : <span className="pill ok">Up to date</span>}</div></div>
-                {update.updateAvailable && downloadUrl && <button className="btn primary" onClick={()=>window.open(downloadUrl, "_blank")}>Download installer{update.assets?.[0]?.name ? ` (${update.assets[0].name})` : ""}</button>}
+                {update.updateAvailable && (downloadUrl || desktopUpdater?.install) && <button className="btn primary" onClick={installUpdate} disabled={updateBusy}>{installLabel}</button>}
+                {updateMsg && <div className={`msg ${updateMsg.kind}`}>{updateMsg.text}</div>}
+                {!desktopUpdater?.install && update.updateAvailable && <div className="listMeta">In-app install is available in the packaged desktop app. This browser view opens the installer download instead.</div>}
               </div>
             )}
           </div>
