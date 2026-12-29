@@ -7,6 +7,7 @@ import { LocalManager } from "./local.js";
 import { SmartRouter, type RouterHost } from "./router.js";
 import { applyAgentProfiles } from "./agents.js";
 import { TaskExecutor } from "./task-executor.js";
+import { registerPlatformTools } from "./tools.js";
 import type { Candidate, Issue } from "../core/types.js";
 
 type AnyRecord = Record<string, unknown>;
@@ -434,6 +435,13 @@ export default Plugin.define({
     });
 
     const projectPath = asString((ctx as any).location?.directory) ?? process.cwd();
+
+    try {
+      registerPlatformTools(ctx, { projectPath });
+    } catch (error) {
+      log(`warn agent-platform tool registration failed error=${String(error)}`);
+    }
+
     const executor = new TaskExecutor({ ctx, projectPath, daemonBaseUrl: daemon.baseURL });
     executor.start();
     cleanups.push(() => executor.stop());
