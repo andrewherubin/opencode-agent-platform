@@ -172,7 +172,7 @@ let mainWindow = null;
 let daemonProc = null;
 let quitting = false;
 
-function httpGet(url) {
+function httpGet(url, timeoutMs = 1500) {
   return new Promise((resolve, reject) => {
     const req = http.get(url, (res) => {
       let data = "";
@@ -180,7 +180,7 @@ function httpGet(url) {
       res.on("end", () => resolve({ status: res.statusCode ?? 0, data }));
     });
     req.on("error", reject);
-    req.setTimeout(1500, () => {
+    req.setTimeout(timeoutMs, () => {
       req.destroy(new Error("timeout"));
     });
   });
@@ -287,7 +287,12 @@ function sendUpdateProgress(progress) {
 }
 
 function isAllowedUpdateHost(hostname) {
-  return hostname === "github.com" || hostname === "api.github.com" || hostname === "objects.githubusercontent.com";
+  return (
+    hostname === "github.com" ||
+    hostname === "api.github.com" ||
+    hostname === "objects.githubusercontent.com" ||
+    hostname.endsWith(".githubusercontent.com")
+  );
 }
 
 function downloadFile(url, dest, onProgress) {
@@ -383,7 +388,7 @@ async function installUpdateInPlace() {
   let dir = "";
   let scheduled = false;
   try {
-    const res = await httpGet(`${BASE_URL}/api/update/check`);
+    const res = await httpGet(`${BASE_URL}/api/update/check`, 15000);
     if (res.status !== 200) return { ok: false, error: `update_check_http_${res.status}` };
     let info;
     try {
