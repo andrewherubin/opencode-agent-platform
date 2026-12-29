@@ -9,6 +9,9 @@ Self-hosted agent platform built on top of OpenCode V2.
 - **Orchestration**: hand off work to agents that can spin up sub-agents (task DAG, sign-off)
 - **Dashboard**: `http://127.0.0.1:4097`
 - **Projects optional**: run the `general` agent without registering a project; project folders add repo context and onboarding
+- **Durable logs & agent bugfixes**: JSONL logs for daemon, executor, plugin, and desktop; filter,
+  export, or turn log evidence into an agent task that fixes the bug and opens a PR. See
+  [docs/BUGFIX-WORKFLOW.md](docs/BUGFIX-WORKFLOW.md).
 
 ## Status
 
@@ -46,6 +49,25 @@ Environment variables (prefix `SMART_ROUTER_` for router settings, `AGENT_PLATFO
 | `SMART_ROUTER_LMS_CONTEXT` | `8192` | Local model context length |
 | `SMART_ROUTER_ALLOW_PAID` | `true` | Allow paid models |
 | `SMART_ROUTER_MANUAL_MODEL` | (none) | Pin a model for all requests |
+| `QUARTERDECK_LOG_LEVEL` | `info` | Minimum daemon log level (`debug`/`info`/`warn`/`error`) |
+| `QUARTERDECK_LOG_RETENTION_DAYS` | `30` | Days of daemon JSONL logs to keep |
+| `QUARTERDECK_REPO_PATH` | auto-detect | Quarterdeck checkout used for agent bugfix PRs |
+
+## Debugging with logs
+
+Logs are durable JSONL files under `<AGENT_PLATFORM_HOME>/logs/` (daemon daily files, desktop shell
+log) plus the plugin log (`SMART_ROUTER_LOG_FILE`, forwarded to the daemon when connected).
+
+```sh
+agentos logs --level warn --since 24h
+agentos logs export --since 7d --out logs.json
+agentos bugfix "Tasks fail right after spawn" --since 24h --level warn --wait
+```
+
+The dashboard has a **Logs** page with the same filters, JSON export, recent diagnostics, and a
+"Fix with agent" form. Bugfix tasks instruct the agent to reproduce, fix, test, push a
+`fix/qd-<id>` branch, and open a PR with `gh pr create`. See
+[docs/BUGFIX-WORKFLOW.md](docs/BUGFIX-WORKFLOW.md).
 
 ## Development
 

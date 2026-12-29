@@ -1,3 +1,6 @@
+import fs from "node:fs";
+import path from "node:path";
+
 const DEFAULT_BASE_URL = process.env.AGENT_PLATFORM_URL || "http://127.0.0.1:4097";
 
 type Json = Record<string, unknown>;
@@ -20,10 +23,16 @@ Usage:
   agentos task list [--project <path>] [--status <status>]
   agentos task show <id>
   agentos task cancel <id>
+  agentos logs [--level debug|info|warn|error] [--since 24h] [--scope <prefix>] [--q <text>] [--limit <n>]
+  agentos logs export [--out <path>] [same filters as logs]
+  agentos bugfix "<description>" [--title <title>] [--since 24h] [--level warn] [--project <path>] [--agent <name>] [--no-pr] [--wait]
   agentos usage
   agentos alerts
   agentos ui
   agentos help
+
+Time filters accept durations (24h, 7d, 45m, 30s, 500ms) or epoch milliseconds.
+The logs --level flag is a minimum severity (warn returns warn + error).
 
 Environment:
   AGENT_PLATFORM_URL  Daemon base URL (default: http://127.0.0.1:4097)`;
@@ -101,6 +110,125 @@ function sleep(ms: number): Promise<void> {
 
 function isTerminalStatus(status: string | undefined): boolean {
   return status === "completed" || status === "failed" || status === "cancelled";
+}
+
+function parseTime(value: string | boolean | undefined, flagName: string): number | undefined {
+  if (value === undefined || typeof value === "boolean") return undefined;
+  const raw = String(value).trim().toLowerCase();
+  const withUnit = /^(\d+(?:\.\d+)?)(ms|s|m|h|d)$/.exec(raw);
+  if (withUnit) {
+    const amount = Number(withUnit[1]);
+    const multiplier =
+      withUnit[2] === "ms"
+        ? 1
+        : withUnit[2] === "s"
+          ? 1_000
+          : withUnit[2] === "m"
+            ? 60_000
+            : withUnit[2] === "h"
+              ? 3_600_000
+              : 86_400_000;
+    return Date.now() - Math.round(amount * multiplier);
+  }
+  if (/^\d+$/.test(raw)) {
+    const n = Number(raw);
+    return n >= 1e11 ? n : Date.now() - n * 3_600_000;
+  }
+  fail(`invalid_${flagName}`, { value, usage: "use e.g. 24h, 7d, 45m, 30s, 500ms, or epoch ms" });
+}
+
+function logQueryParams(flags: Record<string, string | boolean>): URLSearchParams {
+  const params = new URLSearchParams();
+  const since = parseTime(flags.since, "since");
+  if (since !== undefined) params.set("since", String(since));
+  const until = parseTime(flags.until, "until");
+  if (until !== undefined) params.set("until", String(until));
+  const level = asString(flags.level);
+  if (level) params.set("level", level);
+  const scope = asString(flags.scope);
+  if (scope) params.set("scope", scope);
+  const q = asString(flags.q);
+  if (q) params.set("q", q);
+  const limitRaw = asString(flags.limit);
+  if (limitRaw !== undefined) {
+    if (!/^\d+$/.test(limitRaw.trim())) fail("invalid_limit", { value: limitRaw, usage: "positive integer" });
+    params.set("limit", limitRaw.trim());
+  }
+  return params;
+}
+
+async function cmdLogs(argv: string[]): Promise<void> {
+  const isExport = argv[0] === "export";
+  const { flags } = parseFlags(isExport ? argv.slice(1) : argv);
+  const params = logQueryParams(flags);
+  if (isExport) {
+    const body = (await request(`/api/logs/export?${params.toString()}`)) as Json;
+    const outPath = asString(flags.out);
+    if (outPath) {
+      const resolved = path.resolve(outPath);
+      fs.mkdirSync(path.dirname(resolved), { recursive: true });
+      fs.writeFileSync(resolved, JSON.stringify(body, null, 2), "utf8");
+      out({ written: resolved, counts: body.counts });
+      return;
+    }
+    out(body);
+    return;
+  }
+  const body = await request(`/api/logs?${params.toString()}`);
+  out(body);
+}
+
+async function cmdBugfix(argv: string[]): Promise<void> {
+  const { _, flags } = parseFlags(argv);
+  const description = _.join(" ").trim();
+  const title = asString(flags.title);
+  if (!description && !title) {
+    fail("missing_description", {
+      usage: 'agentos bugfix "<description>" [--title <title>] [--since 24h] [--level warn] [--project <path>] [--no-pr] [--wait]',
+    });
+  }
+  const payload: Record<string, unknown> = { createPR: flags["no-pr"] !== true };
+  if (description) payload.description = description;
+  if (title) payload.title = title;
+  const since = parseTime(flags.since, "since");
+  if (since !== undefined) payload.since = since;
+  const until = parseTime(flags.until, "until");
+  if (until !== undefined) payload.until = until;
+  const level = asString(flags.level);
+  if (level) payload.level = level;
+  const scope = asString(flags.scope);
+  if (scope) payload.scope = scope;
+  const q = asString(flags.q);
+  if (q) payload.q = q;
+  const limitRaw = asString(flags.limit);
+  if (limitRaw !== undefined) {
+    if (!/^\d+$/.test(limitRaw.trim())) fail("invalid_limit", { value: limitRaw, usage: "positive integer" });
+    payload.limit = Number(limitRaw);
+  }
+  const project = asString(flags.project);
+  if (project) payload.projectPath = project;
+  const agent = asString(flags.agent);
+  if (agent) payload.agent = agent;
+
+  const created = (await request("/api/bugfix", { method: "POST", body: JSON.stringify(payload) })) as Json;
+  const task = (created.task ?? created) as Json;
+  const taskId = asString(task.id);
+  if (flags.wait !== true || !taskId) {
+    out(created);
+    return;
+  }
+
+  for (;;) {
+    const current = (await request(`/api/tasks/${encodeURIComponent(taskId)}`)) as Json;
+    const currentTask = (current.task ?? current) as Json;
+    const status = asString(currentTask.status);
+    if (isTerminalStatus(status)) {
+      out(current);
+      if (status !== "completed") process.exit(1);
+      return;
+    }
+    await sleep(1500);
+  }
 }
 
 async function cmdDaemonStatus(): Promise<void> {
@@ -225,6 +353,14 @@ async function main(): Promise<void> {
   }
   if (a === "usage") {
     await cmdUsage();
+    return;
+  }
+  if (a === "logs") {
+    await cmdLogs(args.slice(1));
+    return;
+  }
+  if (a === "bugfix") {
+    await cmdBugfix(args.slice(1));
     return;
   }
   if (a === "alerts") {

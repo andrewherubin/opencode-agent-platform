@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { LogsPage } from "./LogsPage";
 
-type Page = "run" | "projects" | "agents" | "metrics" | "alerts" | "settings";
+type Page = "run" | "projects" | "agents" | "metrics" | "alerts" | "logs" | "settings";
 
 interface Project {
   id: string; name: string; path: string; created_at?: number; updated_at?: number;
@@ -15,7 +16,7 @@ interface AlertRow { id?: string; type?: string; severity?: string; title?: stri
 interface UsageSummary { calls?: number; inputTokens?: number; outputTokens?: number; reasoningTokens?: number; cacheReadTokens?: number; cacheWriteTokens?: number; reportedCost?: number; estimatedCost?: number; failures?: number }
 interface Health { status?: string; version?: string; pid?: number; startedAt?: number; home?: string }
 interface Decision { id?: string; chosen_provider?: string; chosen_model?: string; chosen_tier?: string; reason?: string; request_kind?: string; estimated_input_tokens?: number; created_at?: number }
-interface Settings { allowPaid?: boolean; localModel?: string; lmsContextLength?: number; outputReserve?: number; localFallback?: boolean; manualModel?: string; retentionDays?: number; warnThreshold?: number; criticalThreshold?: number }
+interface Settings { allowPaid?: boolean; localModel?: string; lmsContextLength?: number; outputReserve?: number; localFallback?: boolean; manualModel?: string; retentionDays?: number; warnThreshold?: number; criticalThreshold?: number; logLevel?: string; logRetentionDays?: number; bugfixRepoPath?: string }
 interface UpdateInfo { currentVersion?: string; latestVersion?: string; updateAvailable?: boolean; url?: string; assets?: Array<{ name: string; size: number; url: string }>; error?: string }
 interface DayPoint { day: string; calls: number; tokens: number; cost: number; failures: number }
 
@@ -76,6 +77,7 @@ const NAV: Array<{ id: Page; label: string; icon: string; sub: string }> = [
   { id: "agents", label: "Agents", icon: "◉", sub: "Monitor running and queued work" },
   { id: "metrics", label: "Metrics", icon: "▤", sub: "Routing, performance, and cost" },
   { id: "alerts", label: "Alerts", icon: "!", sub: "Limits, failures, and notifications" },
+  { id: "logs", label: "Logs", icon: "☰", sub: "Durable logs, diagnostics, and agent bug fixes" },
   { id: "settings", label: "Settings", icon: "⚙", sub: "Runtime and platform info" },
 ];
 
@@ -193,6 +195,7 @@ export function App() {
         {page === "agents" && <AgentsPage tasks={visibleTasks} selectedTaskId={selectedTaskId} setSelectedTaskId={setSelectedTaskId} taskDetail={taskDetail} taskTree={taskTree} />}
         {page === "metrics" && <MetricsPage usage={usage} metrics={metrics} timeseries={timeseries} />}
         {page === "alerts" && <AlertsPage alerts={alerts} />}
+        {page === "logs" && <LogsPage onOpenTask={(id) => { setSelectedTaskId(id); setPage("agents"); }} />}
         {page === "settings" && <SettingsPage health={health} healthErr={healthErr} />}
       </main>
     </div>
@@ -610,6 +613,9 @@ function SettingsPage({health, healthErr}: any) {
             <div><label>Manual model pin (optional)</label><input value={settings.manualModel || ""} onChange={e=>setSettings({...settings, manualModel: e.target.value})} placeholder="provider/model" /></div>
             <div><label>Retention days</label><input type="number" value={settings.retentionDays ?? 90} onChange={e=>setSettings({...settings, retentionDays: Number(e.target.value)})} /></div>
             <div><label>Alert warn / critical</label><div className="split"><input type="number" step="0.01" value={settings.warnThreshold ?? 0.8} onChange={e=>setSettings({...settings, warnThreshold: Number(e.target.value)})} /><input type="number" step="0.01" value={settings.criticalThreshold ?? 0.95} onChange={e=>setSettings({...settings, criticalThreshold: Number(e.target.value)})} /></div></div>
+            <div><label>Log level</label><select value={settings.logLevel || "info"} onChange={e=>setSettings({...settings, logLevel: e.target.value})}><option value="debug">debug</option><option value="info">info</option><option value="warn">warn</option><option value="error">error</option></select></div>
+            <div><label>Log retention days</label><input type="number" value={settings.logRetentionDays ?? 30} onChange={e=>setSettings({...settings, logRetentionDays: Number(e.target.value)})} /></div>
+            <div className="full"><label>Bugfix repository path (optional)</label><input value={settings.bugfixRepoPath || ""} onChange={e=>setSettings({...settings, bugfixRepoPath: e.target.value})} placeholder="defaults to the quarterdeck checkout" /></div>
             <div className="full" style={{display:"flex", gap:10, alignItems:"center"}}><button className="btn primary" type="submit" disabled={saving}>{saving ? "Saving..." : "Save settings"}</button>{msg && <span className={`msg ${msg.kind}`} style={{margin:0}}>{msg.text}</span>}</div>
           </form>
         </div>

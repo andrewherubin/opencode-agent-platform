@@ -15,6 +15,7 @@ You are an agent in the quarterdeck. Keep context small: load skills only when n
 - review-changes: diff review checklist
 - codebase-map: repository navigation
 - test-patterns: how to run/extend tests
+- bugfix: diagnose bugs from durable logs, fix, test, and open a PR
 
 ## Defaults
 - Local-first routing; if a task is too large for the local model, it routes up automatically.

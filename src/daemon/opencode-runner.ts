@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import type { Logger } from "../core/logger.js";
 
 export interface OpencodeRunInput {
   prompt: string;
@@ -14,6 +15,7 @@ export interface OpencodeRunInput {
   timeoutMs?: number;
   timeout?: number;
   format?: "json" | "default" | "plain";
+  logger?: Logger;
   onEvent?: (event: unknown, raw: string) => void;
 }
 
@@ -68,8 +70,10 @@ export function killTree(pid: number | undefined): void {
 }
 
 export async function runOpencode(input: OpencodeRunInput): Promise<OpencodeRunResult> {
+  const log = input.logger;
   const binary = resolveOpencodeBinary();
   if (!binary) {
+    log?.warn("opencode.binary_missing", "OpenCode binary not found", { cwd: input.projectPath ?? process.cwd() });
     return { code: 127, stdout: "", stderr: "opencode binary not found", timedOut: false };
   }
 
@@ -83,13 +87,25 @@ export async function runOpencode(input: OpencodeRunInput): Promise<OpencodeRunR
   const timeoutMs = input.timeoutMs ?? input.timeout ?? Number(process.env.QUARTERDECK_TASK_TIMEOUT_MS ?? 1800000);
 
   return new Promise<OpencodeRunResult>((resolve) => {
+    const startedAt = Date.now();
+    const promptChars = input.prompt.length;
     const useShell = process.platform === "win32" && /\.(cmd|bat|ps1)$/i.test(binary);
-  const child = spawn(binary, args, {
+    const child = spawn(binary, args, {
       cwd: projectPath,
       env: process.env,
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
       shell: useShell,
+    });
+    log?.debug("opencode.spawn", "Spawned OpenCode process", {
+      pid: child.pid,
+      binary,
+      cwd: projectPath,
+      agent: input.agent,
+      model: input.model,
+      format,
+      timeoutMs,
+      promptChars,
     });
 
     let stdout = "";
@@ -121,16 +137,47 @@ export async function runOpencode(input: OpencodeRunInput): Promise<OpencodeRunR
 
     const timer = setTimeout(() => {
       timedOut = true;
+      log?.error("opencode.timeout", "OpenCode process timed out; killing tree", {
+        pid: child.pid,
+        cwd: projectPath,
+        timeoutMs,
+      });
       killTree(child.pid);
     }, timeoutMs);
 
     child.on("error", (error) => {
       clearTimeout(timer);
+      log?.error(
+        "opencode.spawn_error",
+        "OpenCode process failed to spawn",
+        { binary, cwd: projectPath, pid: child.pid },
+        error,
+      );
       resolve({ code: 1, stdout, stderr: stderr + String(error), timedOut });
     });
 
     child.on("close", (code) => {
       clearTimeout(timer);
+      const durationMs = Date.now() - startedAt;
+      const data = {
+        pid: child.pid,
+        code,
+        timedOut,
+        cwd: projectPath,
+        agent: input.agent,
+        format,
+        durationMs,
+        stdoutBytes: stdout.length,
+        stderrBytes: stderr.length,
+        ...(stderr.trim() ? { stderrTail: stderr.slice(-2000) } : {}),
+      };
+      if (timedOut) {
+        log?.error("opencode.exit", "OpenCode process exited after timeout", data);
+      } else if (code !== 0 && code !== null) {
+        log?.warn("opencode.exit", "OpenCode process exited with non-zero code", data);
+      } else {
+        log?.info("opencode.exit", "OpenCode process exited", data);
+      }
       resolve({ code, stdout, stderr, timedOut });
     });
   });

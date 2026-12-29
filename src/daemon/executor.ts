@@ -4,6 +4,7 @@ import fs from "node:fs";
 import { claimTask, readyTasks, updateTaskStatus, type TaskRow } from "./task-service.js";
 import { runOpencode } from "./opencode-runner.js";
 import { generalWorkspaceDir } from "./paths.js";
+import { createLogger, type Logger } from "../core/logger.js";
 
 export interface ExecutorOptions {
   db?: DatabaseSync;
@@ -21,12 +22,14 @@ export interface ExecutorOptions {
   agent?: string;
   /** Working directory for tasks without a project (defaults to `<platform home>/general`). */
   generalWorkspace?: string;
+  logger?: Logger;
   runner?: (input: {
     prompt: string;
     projectPath: string;
     agent?: string;
     model?: string;
     timeoutMs?: number;
+    logger?: Logger;
     onEvent?: (event: unknown, raw: string) => void;
   }) => Promise<{ code: number | null; stdout: string; stderr: string; timedOut: boolean }>;
 }
@@ -41,12 +44,14 @@ export class Executor {
   private model?: string;
   private agent?: string;
   private generalWorkspace: string;
+  private logger: Logger;
   private runner: (input: {
     prompt: string;
     projectPath: string;
     agent?: string;
     model?: string;
     timeoutMs?: number;
+    logger?: Logger;
     onEvent?: (event: unknown, raw: string) => void;
   }) => Promise<RunResult>;
   private running = 0;
@@ -69,6 +74,7 @@ export class Executor {
     this.model = opts.model;
     this.agent = opts.agent;
     this.generalWorkspace = opts.generalWorkspace ?? generalWorkspaceDir();
+    this.logger = opts.logger ?? createLogger({ scope: "executor" });
     this.runner = opts.runner ?? runOpencode;
   }
 
@@ -92,7 +98,10 @@ export class Executor {
       if (this.stopped) return;
       if (this.running >= this.maxConcurrent) break;
       const claimed = claimTask(this.db, task.id);
-      if (!claimed) continue;
+      if (!claimed) {
+        this.logger.debug("task.claim_skipped", "Task was not claimable at poll time", { taskID: task.id });
+        continue;
+      }
 
       const projectPath = this.resolveProjectPath(claimed);
 
@@ -117,6 +126,13 @@ export class Executor {
         .run(sessionID, task.id, task.agent ?? this.agent ?? null, null, this.model ?? null, now, now);
 
       this.emitEvent("task.started", task.id, { sessionID, projectPath });
+      this.logger.info("task.started", "Task execution started", {
+        taskID: task.id,
+        sessionID,
+        agent: task.agent ?? this.agent ?? null,
+        projectPath,
+      });
+      const taskStartedAt = Date.now();
 
       const result = await this.runner({
         prompt: task.goal,
@@ -124,6 +140,7 @@ export class Executor {
         agent: task.agent ?? this.agent,
         model: this.model,
         timeoutMs: this.timeoutMs,
+        logger: this.logger.child("opencode"),
         onEvent: (event) => this.recordProgress(task.id, event),
       });
 
@@ -141,6 +158,24 @@ export class Executor {
         .prepare("UPDATE sessions SET status = ?, ended_at = ?, updated_at = ? WHERE id = ?")
         .run(status === "completed" ? "completed" : "failed", endedAt, endedAt, sessionID);
 
+      const logData = {
+        taskID: task.id,
+        sessionID,
+        code: result.code,
+        timedOut: result.timedOut,
+        durationMs: endedAt - taskStartedAt,
+        stdoutBytes: result.stdout.length,
+        stderrBytes: result.stderr.length,
+        ...(result.stderr.trim() ? { stderrTail: result.stderr.slice(-2000) } : {}),
+      };
+      if (ok) {
+        this.logger.info("task.completed", "Task execution completed", logData);
+      } else if (result.timedOut) {
+        this.logger.error("task.failed", "Task execution timed out", logData);
+      } else {
+        this.logger.warn("task.failed", "Task execution failed with non-zero exit", logData);
+      }
+
       this.emitEvent(ok ? "task.completed" : "task.failed", task.id, {
         sessionID,
         code: result.code,
@@ -148,6 +183,7 @@ export class Executor {
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
+      this.logger.error("task.failed", "Task execution threw an error", { taskID: task.id, sessionID }, error);
       updateTaskStatus(this.db, task.id, "failed", { reason: message });
       const endedAt = Date.now();
       try {
@@ -218,6 +254,13 @@ export class Executor {
         data.message = String(e.error?.message ?? e.message ?? part.message ?? "error").slice(0, 1000);
       }
       this.emitEvent("task.progress", taskID, data);
+      if (type === "error") {
+        this.logger.error("task.progress.error", String(data.message ?? "task progress error"), { taskID, ...data });
+      } else if (type === "retry") {
+        this.logger.warn("task.progress.retry", "Task retry event", { taskID, ...data });
+      } else {
+        this.logger.debug("task.progress", `Task progress: ${type}`, { taskID, ...data });
+      }
     } catch {
       // never break execution for a progress event
     }
@@ -228,8 +271,8 @@ export class Executor {
       this.db
         .prepare("INSERT INTO events (id, type, aggregate_type, aggregate_id, data, created_at) VALUES (?, ?, ?, ?, ?, ?)")
         .run(randomUUID(), type, "task", aggregateID, JSON.stringify(data ?? {}), Date.now());
-    } catch {
-      // best effort
+    } catch (error) {
+      this.logger.warn("event.emit_failed", "Failed to persist task event", { type, aggregateID }, error);
     }
   }
 
@@ -237,8 +280,8 @@ export class Executor {
     while (!this.stopped) {
       try {
         await this.tick();
-      } catch {
-        // best effort
+      } catch (error) {
+        this.logger.error("executor.tick_failed", "Executor poll tick failed", {}, error);
       }
       if (this.stopped) break;
       await new Promise((resolve) => setTimeout(resolve, this.pollMs));
