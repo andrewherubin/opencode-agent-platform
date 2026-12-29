@@ -89,9 +89,10 @@ if (recovered > 0) {
   });
 }
 const executor = new Executor(db, {
-  maxConcurrent: 2,
+  maxConcurrent: settings.maxConcurrentTasks,
   pollMs: 500,
   generalWorkspace,
+  useWorktrees: true,
   logger: logs.child("executor"),
 });
 

@@ -185,6 +185,37 @@ export function analyzePrompt(text: string, options: AnalyzePromptOptions = {}):
   };
 }
 
+/**
+ * Choose an agent profile for a task based on its goal text (and whether it has a
+ * project context). Explicit caller choices always win; this is only the fallback
+ * used when no agent is specified. Pure decision logic lives here (core) so both
+ * the daemon and plugin can reuse it.
+ */
+export function selectAgent(goal: string, hasProject = false): string {
+  const kind = analyzePrompt(goal ?? "").kind;
+  switch (kind) {
+    case "quick":
+      return "quick";
+    case "coding":
+      return "coder";
+    case "explore":
+      return hasProject ? "explorer" : "general";
+    case "reasoning":
+    case "writing":
+    case "vision":
+      return hasProject ? "orchestrator" : "general";
+    default:
+      return hasProject ? "orchestrator" : "general";
+  }
+}
+
+/** Alias kept for callers that prefer a task-oriented name. */
+export const agentForTask = selectAgent;
+/** Alias kept for callers that prefer a choice-oriented name. */
+export const chooseAgent = selectAgent;
+/** Alias kept for callers that prefer a default-oriented name. */
+export const defaultAgentForTask = selectAgent;
+
 /** Lowercased, whitespace-collapsed text used to match a subagent tool call with its child prompt. */
 export function normalizeTaskText(text: string): string {
   return extractSubagentTask(text ?? "")

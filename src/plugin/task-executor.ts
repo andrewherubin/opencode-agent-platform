@@ -24,7 +24,7 @@ export class TaskExecutor {
     this.projectPath = options.projectPath;
     this.daemonBaseUrl = options.daemonBaseUrl.replace(/\/$/, "");
     this.pollMs = options.pollMs ?? 5000;
-    this.maxConcurrent = options.maxConcurrent ?? 3;
+    this.maxConcurrent = options.maxConcurrent ?? 8;
   }
 
   start(): void {

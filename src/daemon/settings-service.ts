@@ -14,6 +14,7 @@ export interface PlatformSettings {
   logLevel: LogLevel;
   logRetentionDays: number;
   bugfixRepoPath: string;
+  maxConcurrentTasks: number;
 }
 
 const KEY = "platform.settings";
@@ -34,6 +35,7 @@ export function defaultSettings(): PlatformSettings {
     logLevel: parseLogLevel(process.env.QUARTERDECK_LOG_LEVEL, "info"),
     logRetentionDays: Number.isFinite(retentionRaw) && retentionRaw >= 1 ? Math.round(retentionRaw) : 30,
     bugfixRepoPath: (process.env.QUARTERDECK_REPO_PATH ?? "").trim(),
+    maxConcurrentTasks: Number(process.env.QUARTERDECK_MAX_CONCURRENT ?? 8) || 8,
   };
 }
 
@@ -69,6 +71,9 @@ export function updateSettings(db: DatabaseSync, patch: Partial<PlatformSettings
     next.logRetentionDays = Math.round(patch.logRetentionDays);
   }
   if (typeof patch.bugfixRepoPath === "string") next.bugfixRepoPath = patch.bugfixRepoPath.trim();
+  if (typeof patch.maxConcurrentTasks === "number" && Number.isFinite(patch.maxConcurrentTasks) && patch.maxConcurrentTasks >= 1) {
+    next.maxConcurrentTasks = Math.round(patch.maxConcurrentTasks);
+  }
   db.prepare(
     `INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
