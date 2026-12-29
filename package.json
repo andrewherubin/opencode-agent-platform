@@ -1,0 +1,25 @@
+{
+  "name": "opencode-agent-platform",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Self-hosted agent platform built on top of OpenCode V2: local-first routing, usage/cost tracking, limits, and multi-agent orchestration.",
+  "license": "MIT",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run build && vitest run",
+    "test:unit": "vitest run tests/unit",
+    "test:integration": "npm run build && vitest run tests/integration",
+    "daemon": "node dist/daemon.js",
+    "cli": "node dist/cli.js",
+    "install:plugin": "node scripts/install-plugin.mjs"
+  },
+  "devDependencies": {
+    "@opencode/plugin": "2.6.7",
+    "@types/node": "^24.0.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.7.0",
+    "vitest": "^3.2.0"
+  }
+}

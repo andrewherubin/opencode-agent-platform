@@ -1,0 +1,13 @@
+
+ RUN  v3.2.7 C:/Users/Andrew/opencode-agent-platform
+
+ Γ£ô tests/unit/core/classify.test.ts (16 tests) 12ms
+ Γ£ô tests/unit/core/state.test.ts (12 tests) 12ms
+ Γ£ô tests/unit/core/limits.test.ts (16 tests) 15ms
+ Γ£ô tests/unit/core/ranking.test.ts (21 tests) 51ms
+
+ Test Files  4 passed (4)
+      Tests  65 passed (65)
+   Start at  08:01:11
+   Duration  925ms (transform 290ms, setup 0ms, collect 600ms, tests 90ms, environment 1ms, prepare 836ms)
+
