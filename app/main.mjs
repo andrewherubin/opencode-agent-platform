@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Tray, Menu, nativeImage, shell, ipcMain } from "electron";
+import { app, BrowserWindow, Tray, Menu, nativeImage, shell, ipcMain, dialog } from "electron";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
@@ -472,6 +472,16 @@ async function installUpdateInPlace() {
     if (!scheduled) updateInstallInProgress = false;
   }
 }
+
+ipcMain.handle("quarterdeck:select-directory", async (event) => {
+  const win = BrowserWindow.fromWebContents(event.sender) ?? mainWindow ?? undefined;
+  const res = await dialog.showOpenDialog(win, {
+    title: "Select project folder",
+    properties: ["openDirectory", "createDirectory"],
+  });
+  if (res.canceled || !res.filePaths?.[0]) return null;
+  return res.filePaths[0];
+});
 
 ipcMain.handle("quarterdeck:update-install", () => installUpdateInPlace());
 

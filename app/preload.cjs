@@ -1,6 +1,7 @@
 const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("quarterdeck", {
+  selectDirectory: () => ipcRenderer.invoke("quarterdeck:select-directory"),
   updater: {
     install: () => ipcRenderer.invoke("quarterdeck:update-install"),
     onProgress: (callback) => {
