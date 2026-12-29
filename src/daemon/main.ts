@@ -16,7 +16,7 @@ function platformHome(): string {
 }
 
 function legacyHome(): string {
-  if (process.env.AGENT_PLATFORM_HOME) return process.env.AGENT_PLATFORM_HOME;
+  // Only the OS-default legacy location; AGENT_PLATFORM_HOME always points at the new home.
   if (process.platform === "win32") {
     return path.join(process.env.LOCALAPPDATA ?? path.join(os.homedir(), "AppData", "Local"), "opencode-agent-platform");
   }
