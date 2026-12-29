@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   analyzePrompt,
   extractSubagentTask,
@@ -377,6 +378,52 @@ export class SmartRouter {
     return undefined;
   }
 
+  private async emitDecision(input: {
+    sessionID?: string;
+    requestKind: string;
+    origin: string;
+    chosen: Candidate;
+    reason: string;
+    analysis: PromptAnalysis;
+    pool?: RankedCandidate[];
+    excludedCount?: number;
+  }): Promise<void> {
+    if (!this.host.reportDecision) return;
+    const rejected: Array<{ model: string; reason: string }> = [];
+    for (const entry of input.pool ?? []) {
+      if (entry.candidate.key === input.chosen.key) continue;
+      rejected.push({
+        model: entry.candidate.key,
+        reason: entry.cooled ? "cooling_down" : "lower_rank",
+      });
+      if (rejected.length >= 20) break;
+    }
+    if ((input.excludedCount ?? 0) > 0) {
+      rejected.push({ model: "(session-excluded)", reason: `${input.excludedCount} excluded after prior failure` });
+    }
+    const decision = {
+      id: randomUUID(),
+      sessionID: input.sessionID,
+      requestKind: input.requestKind,
+      origin: input.origin,
+      chosenProvider: input.chosen.providerID,
+      chosenModel: input.chosen.id,
+      chosenTier: input.chosen.tierLabel,
+      reason: input.reason,
+      estimatedInputTokens: input.analysis.estimatedTokens,
+      outputReserve: input.analysis.outputReserve ?? 0,
+      contextWindow: input.chosen.context,
+      utilization: input.chosen.context > 0 ? input.analysis.estimatedTokens / input.chosen.context : 0,
+      rejected,
+      createdAt: this.now(),
+    };
+    try {
+      await this.host.reportDecision(decision);
+    } catch (error) {
+      this.log(`warn decision-report-failed model=${input.chosen.key} error=${quote(String(error))}`);
+    }
+  }
+
   private ensureSession(sessionID: string, now: number, agent?: string): SessionRouting {
     let session = this.sessions.get(sessionID);
     if (!session) {
@@ -513,6 +560,7 @@ export class SmartRouter {
     const nextKey = chosen.key;
     const switched = nextKey !== currentKey;
     const cooled = cooledOnly || Boolean(activeCooldown(this.state, chosen, now));
+    const action = switched ? (this.config.dryRun ? "plan" : "switch") : "keep";
     const detail = `kind=${analysis.kind}${isChild ? " child=true" : ""}${viaIntent ? " via=intent" : ""} model=${chosen.key} tier=${chosen.tierLabel}${switched && currentKey ? ` from=${currentKey}` : ""}${cooled ? " cooled=true" : ""}${routing.excluded.size ? ` excluded=${routing.excluded.size}` : ""} session=${shortSession(event.sessionID)} task=${quote(analysis.taskText)}`;
 
     if (switched && !this.config.dryRun) {
@@ -530,6 +578,17 @@ export class SmartRouter {
       routing.currentKey = nextKey;
       this.log(`route action=keep ${detail}`);
     }
+
+    await this.emitDecision({
+      sessionID: event.sessionID,
+      requestKind: analysis.kind,
+      origin: isChild ? "plugin.subagent" : "plugin.prompt",
+      chosen,
+      reason: `${action}${viaIntent ? ":intent" : ""}${cooled ? ":cooled" : ""}${switched && currentKey ? ` from=${currentKey}` : ""}`,
+      analysis,
+      pool,
+      excludedCount: routing.excluded.size,
+    });
 
     if (this.config.debug) {
       const top = pool
@@ -593,6 +652,16 @@ export class SmartRouter {
 
     if (this.config.dryRun) {
       this.log(`fallback action=plan ${detail}`);
+      await this.emitDecision({
+        sessionID: event.sessionID,
+        requestKind: session.analysis.kind,
+        origin: "plugin.retry",
+        chosen: next,
+        reason: `fallback:plan from=${failed.key} kind=${assessment.kind}`,
+        analysis: session.analysis,
+        pool: result.pool,
+        excludedCount: session.excluded.size,
+      });
       return;
     }
     try {
@@ -604,6 +673,16 @@ export class SmartRouter {
     session.currentKey = next.key;
     if (event.decision) event.decision = { retry: true, delay: this.config.retryDelayMs };
     this.log(`fallback action=switch ${detail} delay=${this.config.retryDelayMs}ms`);
+    await this.emitDecision({
+      sessionID: event.sessionID,
+      requestKind: session.analysis.kind,
+      origin: "plugin.retry",
+      chosen: next,
+      reason: `fallback:switch from=${failed.key} kind=${assessment.kind}`,
+      analysis: session.analysis,
+      pool: result.pool,
+      excludedCount: session.excluded.size,
+    });
   }
 
   async onSubagentTool(event: ToolBeforeEventLike): Promise<void> {
@@ -647,6 +726,14 @@ export class SmartRouter {
     if (cooled) {
       this.log(`subagent-cooling agent=${agent ?? "-"} model=${next.key} until=${result.chosen.cooldownUntil ?? "unknown"} task=${quote(analysis.taskText)}`);
     }
+    await this.emitDecision({
+      requestKind: analysis.kind,
+      origin: "plugin.subagent_tool",
+      chosen: next,
+      reason: `subagent:${this.config.dryRun ? "plan" : "set"}${cooled ? ":cooled" : ""}`,
+      analysis,
+      pool: result.pool,
+    });
   }
 
   async onHttpResponse(event: HttpResponseEventLike): Promise<void> {
@@ -722,6 +809,8 @@ export class SmartRouter {
 
     const pinned = snapshot?.pinnedModel ?? this.config.manualModel;
     let chosen: Candidate | undefined;
+    let pool: RankedCandidate[] = [];
+    let reason = "context";
     if (pinned) {
       const candidates = await this.refreshCandidates();
       const candidate = candidates.find((c) => c.key === pinned || `${c.providerID}/${c.id}` === pinned);
@@ -739,6 +828,7 @@ export class SmartRouter {
         throw err;
       }
       chosen = candidate;
+      reason = "pinned";
     } else {
       const result = await this.choose(session, analysis);
       if (!result) {
@@ -747,7 +837,19 @@ export class SmartRouter {
         throw err;
       }
       chosen = result.chosen.candidate;
+      pool = result.pool;
+      reason = result.cooledOnly || Boolean(activeCooldown(this.state, chosen, now)) ? "context:cooled" : "context";
     }
+    await this.emitDecision({
+      sessionID: event.sessionID ?? sessionID,
+      requestKind: analysis.kind,
+      origin: "plugin.context",
+      chosen,
+      reason,
+      analysis,
+      pool,
+      excludedCount: session.excluded.size,
+    });
     if (!this.config.dryRun) {
       event.model = { providerID: chosen!.providerID, id: chosen!.id };
     }

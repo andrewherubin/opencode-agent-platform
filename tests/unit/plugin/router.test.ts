@@ -19,6 +19,8 @@ class FakeHost implements RouterHost {
   switchError?: Error;
   storageWrites = 0;
   listError?: Error;
+  decisions: any[] = [];
+  calls: any[] = [];
 
   constructor(inventory: { models: RawModel[]; providers: RawProvider[] } = miniInventory()) {
     this.models = [...inventory.models];
@@ -65,6 +67,14 @@ class FakeHost implements RouterHost {
 
   log(line: string): void {
     this.logs.push(line);
+  }
+
+  async reportDecision(decision: unknown): Promise<void> {
+    this.decisions.push(decision);
+  }
+
+  async reportCall(call: unknown): Promise<void> {
+    this.calls.push(call);
   }
 
   lastLog(): string {
@@ -752,6 +762,88 @@ describe("SmartRouter resilience", () => {
     expect(host.switches).toHaveLength(0);
     expect(input).not.toHaveProperty("model");
     expect(host.logs).toHaveLength(0);
+  });
+});
+
+describe("SmartRouter decision reporting", () => {
+  it("reports a decision on prompt routing", async () => {
+    const { host, router } = setup();
+    host.addSession("s1", { providerID: "mockfree", id: "alpha" }, { agent: "build" });
+
+    await sendPrompt(router, host, "s1", "m1", "Fix the TypeScript build error in src/app.ts");
+
+    expect(host.decisions).toHaveLength(1);
+    const d = host.decisions[0] as any;
+    expect(d.id).toEqual(expect.any(String));
+    expect(d.sessionID).toBe("s1");
+    expect(d.requestKind).toBe("coding");
+    expect(d.origin).toBe("plugin.prompt");
+    expect(d.chosenProvider).toBe("mockfree");
+    expect(d.chosenModel).toBe("alpha");
+    expect(String(d.chosenTier)).toMatch(/^free/);
+    expect(d.reason).toContain("keep");
+    expect(d.estimatedInputTokens).toBeGreaterThan(0);
+    expect(d.outputReserve).toEqual(expect.any(Number));
+    expect(d.contextWindow).toBeGreaterThan(0);
+    expect(d.utilization).toBeGreaterThan(0);
+    expect(Array.isArray(d.rejected)).toBe(true);
+    expect(d.createdAt).toBe(NOW);
+  });
+
+  it("reports a decision on session context routing", async () => {
+    const { host, router } = setup();
+    const event: any = {
+      sessionID: "sctx",
+      messages: [{ role: "user", content: "Fix the TypeScript build error in src/app.ts" }],
+      tools: [],
+      system: [],
+    };
+
+    const chosen = await router.onContext(event);
+
+    expect(chosen.key).toBe("mockfree/alpha");
+    expect(host.decisions).toHaveLength(1);
+    const d = host.decisions[0] as any;
+    expect(d.sessionID).toBe("sctx");
+    expect(d.origin).toBe("plugin.context");
+    expect(d.requestKind).toBe("coding");
+    expect(d.chosenProvider).toBe("mockfree");
+    expect(d.chosenModel).toBe("alpha");
+    expect(d.reason).toContain("context");
+  });
+
+  it("reports a decision when fallback switches models", async () => {
+    const { host, router } = setup();
+    host.addSession("s1", { providerID: "mockfree", id: "alpha" }, { agent: "build" });
+    await sendPrompt(router, host, "s1", "m1", "Fix the TypeScript build error in src/app.ts");
+    host.decisions.length = 0;
+
+    const event = retryEvent({
+      sessionID: "s1",
+      model: { providerID: "mockfree", id: "alpha" },
+      error: { status: 429, message: "Rate limit exceeded: free-models-per-min" },
+    });
+    await router.onRetry(event);
+
+    expect(event.decision).toEqual({ retry: true, delay: 40 });
+    expect(host.decisions).toHaveLength(1);
+    const d = host.decisions[0] as any;
+    expect(d.origin).toBe("plugin.retry");
+    expect(d.chosenModel).toBe("gamma");
+    expect(d.reason).toContain("fallback:switch");
+  });
+
+  it("does not break routing when decision reporting fails", async () => {
+    const { host, router } = setup();
+    (host as any).reportDecision = async () => {
+      throw new Error("daemon down");
+    };
+    host.addSession("s1", { providerID: "mockfree", id: "alpha" }, { agent: "build" });
+
+    await sendPrompt(router, host, "s1", "m1", "Fix the TypeScript build error in src/app.ts");
+
+    expect(host.switches).toHaveLength(0); // keep on alpha
+    expect(host.hasLog(/warn decision-report-failed/)).toBe(true);
   });
 });
 
