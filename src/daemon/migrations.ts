@@ -313,4 +313,25 @@ CREATE INDEX IF NOT EXISTS idx_tasks_root ON tasks(root_task_id);
 CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
 `,
   },
+  {
+    version: 3,
+    name: "diagnostics",
+    sql: `
+CREATE TABLE IF NOT EXISTS diagnostics (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL DEFAULT 'bugfix',
+  title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  query TEXT NOT NULL DEFAULT '{}',
+  summary TEXT NOT NULL DEFAULT '{}',
+  bundle_path TEXT,
+  task_id TEXT,
+  status TEXT NOT NULL DEFAULT 'created',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_diagnostics_created ON diagnostics(created_at);
+`,
+  },
 ];

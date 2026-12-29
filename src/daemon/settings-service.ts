@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { parseLogLevel, type LogLevel } from "../core/logger.js";
 
 export interface PlatformSettings {
   allowPaid: boolean;
@@ -10,11 +11,16 @@ export interface PlatformSettings {
   retentionDays: number;
   warnThreshold: number;
   criticalThreshold: number;
+  logLevel: LogLevel;
+  logRetentionDays: number;
+  bugfixRepoPath: string;
 }
 
 const KEY = "platform.settings";
+const VALID_LEVELS: readonly LogLevel[] = ["debug", "info", "warn", "error"];
 
 export function defaultSettings(): PlatformSettings {
+  const retentionRaw = Number(process.env.QUARTERDECK_LOG_RETENTION_DAYS ?? 30);
   return {
     allowPaid: process.env.SMART_ROUTER_ALLOW_PAID !== "0",
     localModel: process.env.SMART_ROUTER_LOCAL_MODEL || "nvidia/nemotron-3-nano-4b",
@@ -25,6 +31,9 @@ export function defaultSettings(): PlatformSettings {
     retentionDays: 90,
     warnThreshold: 0.8,
     criticalThreshold: 0.95,
+    logLevel: parseLogLevel(process.env.QUARTERDECK_LOG_LEVEL, "info"),
+    logRetentionDays: Number.isFinite(retentionRaw) && retentionRaw >= 1 ? Math.round(retentionRaw) : 30,
+    bugfixRepoPath: (process.env.QUARTERDECK_REPO_PATH ?? "").trim(),
   };
 }
 
@@ -52,6 +61,14 @@ export function updateSettings(db: DatabaseSync, patch: Partial<PlatformSettings
   if (typeof patch.retentionDays === "number" && Number.isFinite(patch.retentionDays)) next.retentionDays = Math.round(patch.retentionDays);
   if (typeof patch.warnThreshold === "number" && Number.isFinite(patch.warnThreshold)) next.warnThreshold = patch.warnThreshold;
   if (typeof patch.criticalThreshold === "number" && Number.isFinite(patch.criticalThreshold)) next.criticalThreshold = patch.criticalThreshold;
+  if (typeof patch.logLevel === "string") {
+    const normalized = patch.logLevel.trim().toLowerCase();
+    if ((VALID_LEVELS as readonly string[]).includes(normalized)) next.logLevel = normalized as LogLevel;
+  }
+  if (typeof patch.logRetentionDays === "number" && Number.isFinite(patch.logRetentionDays) && patch.logRetentionDays >= 1) {
+    next.logRetentionDays = Math.round(patch.logRetentionDays);
+  }
+  if (typeof patch.bugfixRepoPath === "string") next.bugfixRepoPath = patch.bugfixRepoPath.trim();
   db.prepare(
     `INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,

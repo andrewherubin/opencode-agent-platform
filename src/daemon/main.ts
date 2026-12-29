@@ -6,6 +6,9 @@ import { openDatabase } from "./db.js";
 import { handleRequest } from "./api.js";
 import { serveStatic } from "./static.js";
 import { Executor, recoverInterruptedTasks } from "./executor.js";
+import { createLogService } from "./log-service.js";
+import { getSettings } from "./settings-service.js";
+import { parseLogLevel } from "../core/logger.js";
 import { ensureGeneralWorkspaceDir, platformHome } from "./paths.js";
 
 function legacyHome(): string {
@@ -35,16 +38,6 @@ function migrateLegacyHome(newHome: string): void {
   }
 }
 
-const home = platformHome();
-migrateLegacyHome(home);
-mkdirSync(home, { recursive: true });
-const generalWorkspace = ensureGeneralWorkspaceDir(home);
-const dbPath = process.env.AGENT_PLATFORM_DB ?? path.join(home, "platform.db");
-const db = openDatabase(dbPath);
-const recovered = recoverInterruptedTasks(db);
-const executor = new Executor(db, { maxConcurrent: 2, pollMs: 500, generalWorkspace });
-const port = Number(process.env.AGENT_PLATFORM_PORT ?? 4097);
-const startedAt = Date.now();
 function readVersion(): string {
   try {
     const pkgPath = path.resolve(process.cwd(), "package.json");
@@ -54,14 +47,77 @@ function readVersion(): string {
     return "0.3.0";
   }
 }
+
+const home = platformHome();
+migrateLegacyHome(home);
+mkdirSync(home, { recursive: true });
+const generalWorkspace = ensureGeneralWorkspaceDir(home);
+const dbPath = process.env.AGENT_PLATFORM_DB ?? path.join(home, "platform.db");
+const db = openDatabase(dbPath);
+const port = Number(process.env.AGENT_PLATFORM_PORT ?? 4097);
+const startedAt = Date.now();
 const version = readVersion();
 
+const settings = getSettings(db);
+const logs = createLogService({
+  home,
+  version,
+  level: parseLogLevel(process.env.QUARTERDECK_LOG_LEVEL ?? settings.logLevel, "info"),
+  retentionDays: Number(process.env.QUARTERDECK_LOG_RETENTION_DAYS ?? settings.logRetentionDays) || settings.logRetentionDays,
+});
+
+const recovered = recoverInterruptedTasks(db);
+const executor = new Executor(db, {
+  maxConcurrent: 2,
+  pollMs: 500,
+  generalWorkspace,
+  logger: logs.child("executor"),
+});
+
+logs.log("info", "daemon", "daemon.starting", "Quarterdeck daemon starting", {
+  version,
+  pid: process.pid,
+  port,
+  dbPath,
+  home,
+  logDir: logs.dir,
+  logLevel: logs.level,
+  recoveredInterruptedTasks: recovered,
+});
+
 const server = http.createServer((req, res) => {
+  const requestStartedAt = Date.now();
+  const method = (req.method ?? "GET").toUpperCase();
+  let pathname = req.url ?? "/";
+  try {
+    pathname = new URL(req.url ?? "/", "http://127.0.0.1").pathname;
+  } catch {
+    // keep raw url
+  }
+
+  res.on("finish", () => {
+    try {
+      if (!pathname.startsWith("/api/")) return;
+      const status = res.statusCode;
+      const durationMs = Date.now() - requestStartedAt;
+      const level = status >= 500 ? "error" : status >= 400 ? "warn" : method === "GET" ? "debug" : "info";
+      logs.log(level, "http", "http.request", `${method} ${pathname} ${status}`, {
+        method,
+        pathname,
+        status,
+        durationMs,
+      });
+    } catch {
+      // never let request logging break a response
+    }
+  });
+
   void (async () => {
     // Serve built UI static files (ui/dist) before API/404 handling.
     if (await serveStatic(req, res)) return;
-    await handleRequest(req, res, db, { startedAt, home, version });
+    await handleRequest(req, res, db, { startedAt, home, version, logs });
   })().catch((error) => {
+    logs.log("error", "http", "http.unhandled", "Unhandled request error", { method, pathname }, error);
     if (!res.headersSent) {
       res.writeHead(500, { "content-type": "application/json" });
       res.end(JSON.stringify({ code: "internal_error", message: "Internal server error" }));
@@ -74,10 +130,21 @@ const server = http.createServer((req, res) => {
 
 server.listen(port, "127.0.0.1", () => {
   executor.start();
+  logs.log("info", "daemon", "daemon.listening", `Quarterdeck daemon listening on 127.0.0.1:${port}`, {
+    port,
+    dbPath,
+    recovered,
+    version,
+  });
   console.log(`Quarterdeck daemon listening on 127.0.0.1:${port} db=${dbPath}${recovered ? ` recovered=${recovered}` : ""}`);
 });
 
+process.on("uncaughtExceptionMonitor", (error) => {
+  logs.log("error", "daemon", "daemon.uncaught_exception", "Uncaught exception in daemon process", {}, error);
+});
+
 const shutdown = (): void => {
+  logs.log("info", "daemon", "daemon.stopping", "Quarterdeck daemon shutting down", { pid: process.pid });
   try {
     executor.stop();
   } catch {

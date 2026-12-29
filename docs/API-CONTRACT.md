@@ -37,3 +37,25 @@ Base: `http://127.0.0.1:4097`
 ## OpenCode-originated tasks
 - Tasks created by the OpenCode plugin include `policy.origin = "opencode"`. The daemon executor MUST NOT claim tasks whose `policy.origin === "opencode"`.
 - Plugin updates its tasks via `POST /api/tasks/:id/status`.
+
+## Durable logs
+- `GET /api/logs?since&until&level&scope&q&limit` → `{ items: LogRecord[], dir, level, retentionDays }`
+  - `limit` default 200 (max 2000); items newest-first.
+  - `level` is minimum severity (`warn` returns warn + error); omit for all levels.
+  - `scope` matches exact or dot-prefixed children (`executor` matches `executor.run`).
+  - `LogRecord = { ts, level: debug|info|warn|error, scope, event?, msg, data?, err?: { name?, message, stack?, code? }, pid?, version?, source? }`
+- `POST /api/logs` `{ records: LogRecord[] }` (or a single record) → `{ ok: true, count }` — used by plugin forwarding.
+- `GET /api/logs/stats` → `{ stats: { dir, level, retentionDays, files: [{ name, size, modifiedAt }], totalBytes } }`
+- `GET /api/logs/export?since&until&level&scope&q&limit` → `{ generatedAt, version, home, platform, query, counts: { total, byLevel, byScope }, items }`
+  - `download=1` serves the JSON as an attachment (`quarterdeck-logs-<ts>.json`).
+
+## Diagnostics & agent bug fixes
+- `POST /api/bugfix` `{ title?, description?, since?, until?, level?, scope?, q?, limit?, projectPath?, agent?, createPR? }`
+  → `201 { diagnostic, task }`
+  - Creates `<home>/diagnostics/<id>.json` and a `diagnostics` row; creates a claimable task on the
+    Quarterdeck repo (agent default `coder`, policy `{ kind: "bugfix", diagnosticsId, createPR, repoPath }`).
+  - Errors: `400 repo_not_found` (no checkout configured/found) or `400 not_a_git_repo`.
+  - Defaults: last 24h, minimum level `warn`, limit 300, `createPR: true`.
+- `GET /api/diagnostics?limit=50` → `{ items: DiagnosticRow[] }` (row + `task_status`, `task_title`, `task_result`)
+- `GET /api/diagnostics/:id` → `{ diagnostic }`
+- Settings (`GET`/`PUT /api/settings`) additionally include `logLevel`, `logRetentionDays`, `bugfixRepoPath`.

@@ -2,11 +2,13 @@ import { app, BrowserWindow, Tray, Menu, nativeImage, shell } from "electron";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const isPackaged = app.isPackaged;
+const DESKTOP_LOG_MAX_BYTES = 5 * 1024 * 1024;
 
 function resolveDist(file) {
   if (isPackaged) {
@@ -27,11 +29,114 @@ function resolveNodeBin() {
 }
 
 function platformHome() {
-  if (process.env.AGENT_PLATFORM_HOME) return process.env.AGENT_PLATFORM_HOME;
-  if (process.platform === "win32") {
-    return path.join(process.env.LOCALAPPDATA ?? path.join(app.getPath("home"), "AppData", "Local"), "quarterdeck");
+  try {
+    if (process.env.AGENT_PLATFORM_HOME) return process.env.AGENT_PLATFORM_HOME;
+    let userHome = os.homedir();
+    try {
+      userHome = app.getPath("home") || userHome;
+    } catch {
+      // app paths may be unavailable before ready
+    }
+    if (process.platform === "win32") {
+      return path.join(process.env.LOCALAPPDATA ?? path.join(userHome, "AppData", "Local"), "quarterdeck");
+    }
+    return path.join(userHome, ".local", "share", "quarterdeck");
+  } catch {
+    return process.env.AGENT_PLATFORM_HOME || process.cwd();
   }
-  return path.join(app.getPath("home"), ".local", "share", "quarterdeck");
+}
+
+function redactText(value) {
+  return String(value)
+    .replace(/\b(Bearer)\s+[A-Za-z0-9._~+/=-]+/gi, "$1 [redacted]")
+    .replace(/\b(api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|token|secret|password|passwd|authorization)\b(\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,;'"}\]]+)/gi, "$1$2[redacted]")
+    .replace(/\bsk-[A-Za-z0-9_-]{8,}\b/g, "[redacted]");
+}
+
+function truncateText(value, max = 4000) {
+  const text = String(value);
+  return text.length <= max ? text : `${text.slice(0, max)}…[truncated ${text.length - max} chars]`;
+}
+
+function errorInfo(error) {
+  if (error && typeof error === "object" && error instanceof Error) {
+    return {
+      name: error.name,
+      message: truncateText(redactText(error.message)),
+      ...(error.stack ? { stack: truncateText(redactText(error.stack), 6000) } : {}),
+    };
+  }
+  if (typeof error === "string") return { message: truncateText(redactText(error)) };
+  try {
+    return { message: truncateText(redactText(JSON.stringify(error))) };
+  } catch {
+    return { message: truncateText(redactText(String(error))) };
+  }
+}
+
+function sanitizeData(data) {
+  try {
+    return JSON.parse(
+      JSON.stringify(data, (_key, value) => (typeof value === "string" ? truncateText(redactText(value)) : value)),
+    );
+  } catch {
+    return { value: truncateText(redactText(String(data))) };
+  }
+}
+
+function desktopLogPath() {
+  return path.join(platformHome(), "logs", "desktop.jsonl");
+}
+
+function dlog(level, event, msg, data, err) {
+  try {
+    const record = {
+      ts: Date.now(),
+      level,
+      scope: "desktop",
+      event,
+      msg: truncateText(redactText(String(msg ?? ""))),
+      ...(data !== undefined ? { data: sanitizeData(data) } : {}),
+      ...(err !== undefined ? { err: errorInfo(err) } : {}),
+      pid: process.pid,
+    };
+    const line = JSON.stringify(record);
+    const file = desktopLogPath();
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    try {
+      const stat = fs.statSync(file);
+      if (stat.size >= DESKTOP_LOG_MAX_BYTES) {
+        const rotated = `${file}.1`;
+        try {
+          fs.rmSync(rotated, { force: true });
+        } catch {
+          // ignore
+        }
+        fs.renameSync(file, rotated);
+      }
+    } catch {
+      // file does not exist yet
+    }
+    fs.appendFileSync(file, `${line}\n`, "utf8");
+  } catch {
+    // logging must never break the desktop shell
+  }
+  try {
+    console.log(`[desktop] ${level} ${event}: ${msg}`);
+  } catch {
+    // ignore
+  }
+}
+
+function logChildOutput(level, event, chunk) {
+  try {
+    for (const line of String(chunk).split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (trimmed) dlog(level, event, truncateText(trimmed, 2000));
+    }
+  } catch {
+    // ignore
+  }
 }
 
 const PORT = Number(process.env.AGENT_PLATFORM_PORT ?? 4097);
@@ -40,10 +145,6 @@ const BASE_URL = `http://127.0.0.1:${PORT}`;
 let mainWindow = null;
 let daemonProc = null;
 let quitting = false;
-
-function log(...args) {
-  console.log("[agent-platform]", ...args);
-}
 
 function httpGet(url) {
   return new Promise((resolve, reject) => {
@@ -77,7 +178,7 @@ async function ensureDaemon() {
   try {
     const res = await httpGet(`${BASE_URL}/api/health`);
     if (res.status === 200) {
-      log("daemon already running");
+      dlog("info", "daemon.already_running", "daemon already running", { baseURL: BASE_URL });
       return { ok: true };
     }
   } catch {
@@ -86,6 +187,7 @@ async function ensureDaemon() {
 
   const daemonEntry = resolveDist("daemon.js");
   if (!fs.existsSync(daemonEntry)) {
+    dlog("error", "daemon.entry_missing", "Daemon entry not found", { daemonEntry });
     return { ok: false, error: `Daemon entry not found: ${daemonEntry}` };
   }
 
@@ -99,7 +201,7 @@ async function ensureDaemon() {
     AGENT_PLATFORM_PORT: String(PORT),
   };
 
-  log("starting daemon:", nodeBin, daemonEntry);
+  dlog("info", "daemon.spawning", "starting daemon", { nodeBin, daemonEntry, port: PORT });
   try {
     daemonProc = spawn(nodeBin, [daemonEntry], {
       env,
@@ -107,6 +209,7 @@ async function ensureDaemon() {
       windowsHide: true,
     });
   } catch (err) {
+    dlog("warn", "daemon.spawn_fallback", "daemon spawn failed; retrying with Electron as node", { nodeBin }, err);
     nodeBin = process.execPath;
     env.ELECTRON_RUN_AS_NODE = "1";
     try {
@@ -116,31 +219,47 @@ async function ensureDaemon() {
         windowsHide: true,
       });
     } catch (err2) {
+      dlog("error", "daemon.spawn_failed", "daemon spawn failed", { nodeBin, daemonEntry }, err2);
       return { ok: false, error: String(err2) };
     }
   }
 
-  daemonProc.stdout?.on("data", (d) => process.stdout.write(String(d)));
-  daemonProc.stderr?.on("data", (d) => process.stderr.write(String(d)));
-  daemonProc.on("error", (err) => log("daemon spawn error", err));
-  daemonProc.on("exit", (code) => {
-    log("daemon exited", code);
+  if (daemonProc?.pid) {
+    dlog("info", "daemon.spawned", "daemon process spawned", { pid: daemonProc.pid, nodeBin, daemonEntry });
+  }
+  daemonProc.stdout?.on("data", (d) => {
+    process.stdout.write(String(d));
+    logChildOutput("info", "daemon.stdout", d);
+  });
+  daemonProc.stderr?.on("data", (d) => {
+    process.stderr.write(String(d));
+    logChildOutput("warn", "daemon.stderr", d);
+  });
+  daemonProc.on("error", (err) => dlog("error", "daemon.spawn_error", "daemon process error", { pid: daemonProc?.pid }, err));
+  daemonProc.on("exit", (code, signal) => {
+    dlog("warn", "daemon.exit", "daemon exited", { code, signal, pid: daemonProc?.pid });
     daemonProc = null;
   });
 
   const ok = await waitForHealth(20000);
-  if (!ok) return { ok: false, error: `Daemon did not become healthy in time. Node: ${nodeBin} Entry: ${daemonEntry}` };
-  log("daemon healthy");
+  if (!ok) {
+    dlog("error", "daemon.start_failed", "Daemon did not become healthy in time", { nodeBin, daemonEntry, port: PORT });
+    return { ok: false, error: `Daemon did not become healthy in time. Node: ${nodeBin} Entry: ${daemonEntry}` };
+  }
+  dlog("info", "daemon.healthy", "daemon healthy", { baseURL: BASE_URL });
   return { ok: true };
 }
 
 function showError(msg) {
   if (!mainWindow) return;
+  const logsDir = path.join(platformHome(), "logs");
+  const escape = (value) => String(value).replace(/</g, "&lt;").replace(/>/g, "&gt;");
   const html = `<!doctype html><html><body style="font-family:system-ui;background:#0b1020;color:#e6e9f2;padding:40px">
   <h2>Quarterdeck</h2>
   <p>The app could not start the local service.</p>
-  <pre style="white-space:pre-wrap;background:#121a33;padding:16px;border-radius:8px">${String(msg).replace(/</g,"&lt;")}</pre>
+  <pre style="white-space:pre-wrap;background:#121a33;padding:16px;border-radius:8px">${escape(msg)}</pre>
   <p style="color:#9fb0d9">Make sure Node.js 22+ is installed, or reinstall the app.</p>
+  <p style="color:#9fb0d9">Logs are saved in <code>${escape(logsDir)}</code> (daemon, plugin, and desktop logs).</p>
   <button onclick="location.href='${BASE_URL}'" style="padding:10px 16px">Retry</button>
   </body></html>`;
   mainWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
@@ -160,8 +279,20 @@ function createWindow() {
       nodeIntegration: false,
     },
   });
+  dlog("info", "window.created", "Main window created", { baseURL: BASE_URL });
 
   mainWindow.loadURL(BASE_URL);
+  mainWindow.webContents.on("did-fail-load", (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+    dlog("error", "window.load_failed", "Main window failed to load URL", {
+      errorCode,
+      errorDescription,
+      validatedURL,
+      isMainFrame,
+    });
+  });
+  mainWindow.webContents.on("render-process-gone", (_event, details) => {
+    dlog("error", "window.render_gone", "Renderer process gone", details);
+  });
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     shell.openExternal(url);
@@ -176,6 +307,7 @@ function createWindow() {
   });
 
   mainWindow.on("closed", () => {
+    dlog("info", "window.closed", "Main window closed");
     mainWindow = null;
   });
 }
@@ -194,8 +326,16 @@ function createTray() {
   tray.on("double-click", () => { mainWindow?.show(); mainWindow?.focus(); });
 }
 
+process.on("uncaughtExceptionMonitor", (error) => {
+  dlog("error", "app.uncaught_exception", "Uncaught exception in desktop process", {}, error);
+});
+process.on("unhandledRejection", (reason) => {
+  dlog("error", "app.unhandled_rejection", "Unhandled rejection in desktop process", {}, reason);
+});
+
 app.on("before-quit", () => {
   quitting = true;
+  dlog("info", "app.before_quit", "Desktop app quitting", { daemonRunning: Boolean(daemonProc) });
   if (daemonProc && !daemonProc.killed) {
     try { daemonProc.kill(); } catch { /* ignore */ }
   }
@@ -203,9 +343,11 @@ app.on("before-quit", () => {
 
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
+  dlog("warn", "app.second_instance_lock_denied", "Another Quarterdeck instance is already running");
   app.quit();
 } else {
   app.on("second-instance", () => {
+    dlog("info", "app.second_instance", "Second instance requested; focusing existing window");
     if (mainWindow) {
       if (mainWindow.isMinimized()) mainWindow.restore();
       mainWindow.show();
@@ -214,11 +356,12 @@ if (!gotLock) {
   });
 
   app.whenReady().then(async () => {
+    dlog("info", "app.ready", "Desktop app ready", { version: app.getVersion(), isPackaged, port: PORT });
     createTray();
     createWindow();
     const result = await ensureDaemon();
     if (!result.ok) {
-      log("daemon start failed:", result.error);
+      dlog("error", "daemon.start_failed", "daemon start failed", { error: result.error });
       showError(result.error);
     } else {
       mainWindow?.loadURL(BASE_URL);

@@ -30,6 +30,7 @@ import {
 } from "./budget-service.js";
 import { DASHBOARD_HTML } from "./dashboard.js";
 import { handleExtendedRoutes } from "./extended-routes.js";
+import type { LogService } from "./log-service.js";
 import { overviewMetrics, listProjectsWithStats } from "./metrics-service.js";
 import { generalWorkspaceDir } from "./paths.js";
 import {
@@ -61,6 +62,7 @@ export interface ApiContext {
   startedAt: number;
   home: string;
   version: string;
+  logs?: LogService;
 }
 
 const MAX_BODY_BYTES = 1024 * 1024;
@@ -169,7 +171,16 @@ export async function handleRequest(
   const pathname = url.pathname;
 
   try {
-    if (await handleExtendedRoutes(req, res, db, { method, pathname, url, version: ctx?.version ?? "0.0.0" })) return;
+    if (
+      await handleExtendedRoutes(req, res, db, {
+        method,
+        pathname,
+        url,
+        version: ctx?.version ?? "0.0.0",
+        logs: ctx?.logs,
+      })
+    )
+      return;
 
     if ((pathname === "/" || pathname === "/index.html") && method === "GET") {
       res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
@@ -689,6 +700,7 @@ export async function handleRequest(
       sendError(res, 400, "bad_request", message);
       return;
     }
+    ctx?.logs?.log("error", "api", "api.request_failed", "API handler failed", { method, pathname }, error);
     sendError(res, 500, "internal_error", "Internal server error");
   }
 }

@@ -526,12 +526,19 @@ foreign keys, busy timeout, versioned migrations.
 | `budgets` | scope (global/project/task/agent), period, metric (usd/tokens), limit, thresholds, enforce |
 | `alerts` | type, severity, title, message, data_json, created_at, read_at, dismissed_at |
 | `events` | append-only execution history (lifecycle, routing, failures, tools, notifications, skill activations) |
+| `diagnostics` | log-derived bugfix bundles: id, kind, title, description, query_json, summary_json, bundle_path, task_id, status, timestamps |
 | `plugin_instances` | connected OpenCode processes: id, project/path, last seen, capabilities |
 | `settings` | platform settings (local config, policy, notifications, retention) |
 | `schema_migrations` | migration versioning |
 
 Retention: raw calls/decisions kept (default) 90 days, rollups kept indefinitely; issues/cooldowns
 pruned after expiry (7-day grace, cap). Export to JSON/CSV available from CLI/UI.
+
+Durable logs: structured JSONL files under `<home>/logs/` (daemon daily files `quarterdeck-YYYY-MM-DD.jsonl`
+with size rotation and retention pruning; plugin log at `SMART_ROUTER_LOG_FILE` forwarded to the daemon;
+desktop log `desktop.jsonl`). Log-derived bugfix requests persist a diagnostic bundle under
+`<home>/diagnostics/` and create an agent task that fixes the bug and opens a PR. See
+`docs/BUGFIX-WORKFLOW.md` and API endpoints `/api/logs*`, `/api/diagnostics*`, `/api/bugfix`.
 
 ---
 

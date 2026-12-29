@@ -9,6 +9,8 @@ import { applyAgentProfiles } from "./agents.js";
 import { TaskExecutor } from "./task-executor.js";
 import { registerPlatformTools } from "./tools.js";
 import { pollUsageLimits } from "./usage-limits.js";
+import { LogForwarder } from "./log-forwarder.js";
+import { createLogger, type LogLevel, type Logger } from "../core/logger.js";
 import type { Candidate, Issue } from "../core/types.js";
 
 type AnyRecord = Record<string, unknown>;
@@ -39,10 +41,13 @@ function guard<T>(fn: () => T | Promise<T>, log: (line: string) => void, label: 
     });
 }
 
-function makeLogger() {
+function makeLineLogger(logger: Logger): (line: string) => void {
   return (line: string) => {
-    // Keep console logging; OpenCode captures plugin output.
-    console.log(line);
+    const trimmed = line.trim();
+    if (!trimmed) return;
+    const match = /^(debug|info|warn|error)\s+(.*)$/i.exec(trimmed);
+    const level = (match ? match[1].toLowerCase() : "info") as LogLevel;
+    logger.log(level, "plugin.log", trimmed);
   };
 }
 
@@ -247,8 +252,24 @@ async function registerHook(
 export default Plugin.define({
   id: "agent-platform",
   async setup(ctx) {
-    const log = makeLogger();
     const config = resolveConfig((ctx as any).options ?? {}, process.env);
+    const forwarder = new LogForwarder({
+      baseURL: process.env.AGENT_PLATFORM_URL,
+      token: process.env.AGENT_PLATFORM_TOKEN,
+    });
+    const durableLogger = createLogger({
+      scope: "plugin",
+      file: config.logFile,
+      maxFileBytes: config.maxLogBytes,
+      level: config.debug ? "debug" : "info",
+      source: "plugin",
+      onRecord: (record, line) => {
+        // Keep console logging; OpenCode captures plugin output.
+        console.log(line);
+        forwarder.push(record);
+      },
+    });
+    const log = makeLineLogger(durableLogger);
     const daemon = getDaemonClient({ log });
 
     // Auto-start daemon first; router still works with fallback if unavailable.
@@ -280,6 +301,7 @@ export default Plugin.define({
     }
 
     const cleanups: Array<() => void | Promise<void>> = [];
+    cleanups.push(() => forwarder.stop());
 
     // Register agent profiles.
     await registerHook(cleanups, log, "agent.transform", async () => {
@@ -342,6 +364,7 @@ export default Plugin.define({
     );
 
     const projectPath = asString((ctx as any).location?.directory) ?? process.cwd();
+    log(`info quarterdeck plugin starting project=${projectPath} pid=${process.pid}`);
 
     // Track OpenCode-originated prompts as platform tasks (origin=opencode; never executed by daemon executor).
     const opencodeSessions = new Map<string, { taskID: string; messageID?: string; child: boolean }>();
