@@ -2,6 +2,19 @@ import type { DatabaseSync } from "node:sqlite";
 import type { CallReport, DecisionReport } from "../shared/protocol.js";
 
 export function insertDecision(db: DatabaseSync, d: DecisionReport): void {
+  // Validate FK references; drop any that no longer exist so telemetry never
+  // fails on stale IDs.
+  let sessionID = d.sessionID ?? null;
+  if (sessionID) {
+    const row = db.prepare("SELECT 1 FROM sessions WHERE id = ?").get(sessionID);
+    if (!row) sessionID = null;
+  }
+  let taskID = d.taskID ?? null;
+  if (taskID) {
+    const row = db.prepare("SELECT 1 FROM tasks WHERE id = ?").get(taskID);
+    if (!row) taskID = null;
+  }
+
   db.prepare(
     `INSERT OR REPLACE INTO decisions
      (id, session_id, task_id, request_kind, origin, chosen_provider, chosen_model, chosen_tier,
@@ -9,8 +22,8 @@ export function insertDecision(db: DatabaseSync, d: DecisionReport): void {
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     d.id,
-    d.sessionID ?? null,
-    d.taskID ?? null,
+    sessionID,
+    taskID,
     d.requestKind,
     d.origin,
     d.chosenProvider,
@@ -27,6 +40,24 @@ export function insertDecision(db: DatabaseSync, d: DecisionReport): void {
 }
 
 export function insertCall(db: DatabaseSync, c: CallReport): void {
+  // Validate FK references; drop any that no longer exist so telemetry never
+  // fails (and never breaks subagent workflows) on stale IDs.
+  let decisionID = c.decisionID ?? null;
+  if (decisionID) {
+    const row = db.prepare("SELECT 1 FROM decisions WHERE id = ?").get(decisionID);
+    if (!row) decisionID = null;
+  }
+  let sessionID = c.sessionID ?? null;
+  if (sessionID) {
+    const row = db.prepare("SELECT 1 FROM sessions WHERE id = ?").get(sessionID);
+    if (!row) sessionID = null;
+  }
+  let taskID = c.taskID ?? null;
+  if (taskID) {
+    const row = db.prepare("SELECT 1 FROM tasks WHERE id = ?").get(taskID);
+    if (!row) taskID = null;
+  }
+
   db.prepare(
     `INSERT OR REPLACE INTO model_calls
      (id, decision_id, session_id, task_id, agent, request_kind, origin, provider_id, model_id, tier,
@@ -35,9 +66,9 @@ export function insertCall(db: DatabaseSync, c: CallReport): void {
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     c.id,
-    c.decisionID ?? null,
-    c.sessionID ?? null,
-    c.taskID ?? null,
+    decisionID,
+    sessionID,
+    taskID,
     c.agent ?? null,
     c.requestKind,
     c.origin,
@@ -78,7 +109,7 @@ export function insertCall(db: DatabaseSync, c: CallReport): void {
        failures = failures + excluded.failures`,
   ).run(
     day,
-    c.taskID ?? null,
+    taskID,
     c.agent ?? null,
     c.providerID,
     c.modelID,

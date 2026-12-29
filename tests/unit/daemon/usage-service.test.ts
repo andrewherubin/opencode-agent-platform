@@ -42,4 +42,32 @@ describe("usage service", () => {
     expect(summary.inputTokens).toBe(100);
     expect(summary.outputTokens).toBe(50);
   });
+
+  it("does not fail when taskID/decisionID/sessionID do not exist (stale subagent refs)", () => {
+    const db = openDatabase(":memory:");
+    // Should not throw despite referencing non-existent FK targets.
+    expect(() =>
+      insertCall(db, {
+        id: "c2",
+        decisionID: "missing-decision",
+        sessionID: "missing-session",
+        taskID: "missing-task",
+        requestKind: "chat",
+        origin: "plugin",
+        providerID: "lmstudio",
+        modelID: "nemotron-3-nano-4b",
+        tier: "local",
+        inputTokens: 10,
+        outputTokens: 5,
+        reasoningTokens: 0,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        estimatedCost: 0,
+        status: "ok",
+        startedAt: Date.now(),
+      }),
+    ).not.toThrow();
+    const summary = summarizeCalls(db);
+    expect(summary.calls).toBe(1);
+  });
 });
