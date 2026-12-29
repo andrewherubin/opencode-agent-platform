@@ -140,6 +140,14 @@ Paid default: `allowPaid: true` (matching the updated smart-router). Users can d
 project, per task, or globally. Note: even with paid enabled, a paid model is used only when no
 local/free/subscription candidate is feasible.
 
+**Manual model selection is supported.** A user or task can pin a model (per session, per task,
+or globally via policy). A pinned model takes precedence over automatic tier routing but still
+must pass hard feasibility checks (context fit, modalities, tools, availability, budget); if it
+cannot serve the request, the router rejects with a clear message rather than silently
+substituting. Manual selection is recorded in the decision log (`reason=manual-pin`) so it is
+auditable. This is exposed in the UI model picker, in `agentos task --model`, and in
+`agentos session pin`.
+
 ### 3.2 Route on the assembled request
 
 Primary interception is the OpenCode `session.context` hook, which receives the full request
@@ -187,9 +195,9 @@ Per request, the plugin:
 local:
   enabled: true
   providerID: lmstudio          # or ollama / other local provider
-  model: qwen/qwen3-1.7b        # configurable; e.g. a larger model when VRAM allows
+  model: nvidia/nemotron-3-nano-4b   # configurable; Q4_K_M (4-bit), ~2.8 GB weights, ~3.9 GB at 8K context
   baseURL: http://127.0.0.1:1234/v1
-  contextLength: 8192           # passed to lms load; router uses min(inventory, this)
+  contextLength: 8192                 # passed to lms load; router uses min(inventory, this) (Nemotron supports up to 256K)
   gpu: max
   ttlSeconds: 600
   slots: 1                      # single instance
@@ -544,12 +552,13 @@ Clicking opens the relevant dashboard page where supported.
 agentos daemon start|stop|status          # manage local daemon
 agentos ui                                # open dashboard (starts daemon if needed)
 
-agentos task "<goal>" [--project <path>] [--agent orchestrator] [--budget <usd>] [--wait]
+agentos task "<goal>" [--project <path>] [--agent orchestrator] [--model provider/model] [--budget <usd>] [--wait]
 agentos tasks [--status ...] [--project ...]
 agentos task show <id>                    # tree, sessions, usage, events, result
 agentos task cancel <id>
 agentos task approve <id>                 # sign-off for git writes
 agentos task retry <id>
+agentos session pin <sessionID> <provider/model>   # manual model selection
 
 agentos usage [--today|--since 7d] [--by agent|model|task|project|tier] [--json]
 agentos limits                            # Go allowance, budgets, approaching limits
@@ -635,7 +644,7 @@ agent handoff and orchestration.
 |---------|---------|
 | Tier order | local -> free -> subscription -> paid |
 | `allowPaid` | `true` (opt-out per project/task/global) |
-| Local model | `qwen/qwen3-1.7b` via LM Studio, context 8192, tier 0, 1 slot |
+| Local model | `nvidia/nemotron-3-nano-4b` via LM Studio (Q4_K_M), context 8192, tier 0, 1 slot |
 | Local busy policy | `offload` (no waiting) |
 | Local-only | off; per-project/task opt-in |
 | Output reserve | 1024 local / 4096 cloud (bounded by model output limit) |
@@ -685,8 +694,9 @@ agent handoff and orchestration.
 ## 15. Open Items for Review
 
 1. Repo name `opencode-agent-platform` and private GitHub repo under `andrewherubin` OK?
-2. Keep `qwen/qwen3-1.7b` (8K) as the shipped default local model while making model/context
-   configurable (e.g. swap to a larger local model)? 
+2. Default local model set to `nvidia/nemotron-3-nano-4b` (4B Q4_K_M, ~3.9 GB at 8K context,
+   256K max context, tool-capable, reasoning toggle). Default context length 8192; users with more
+   VRAM can raise it. OK? 
 3. Default agent profiles: should `orchestrator` be the default primary agent for platform
    projects, with stock OpenCode agents still available? (Recommended, so handoff workflows work
    out of the box.)
