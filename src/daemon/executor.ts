@@ -1,7 +1,9 @@
 import type { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
-import { claimTask, readyTasks, updateTaskStatus } from "./task-service.js";
+import fs from "node:fs";
+import { claimTask, readyTasks, updateTaskStatus, type TaskRow } from "./task-service.js";
 import { runOpencode } from "./opencode-runner.js";
+import { generalWorkspaceDir } from "./paths.js";
 
 export interface ExecutorOptions {
   db?: DatabaseSync;
@@ -17,6 +19,8 @@ export interface ExecutorOptions {
   timeout?: number;
   model?: string;
   agent?: string;
+  /** Working directory for tasks without a project (defaults to `<platform home>/general`). */
+  generalWorkspace?: string;
   runner?: (input: {
     prompt: string;
     projectPath: string;
@@ -36,6 +40,7 @@ export class Executor {
   private timeoutMs: number;
   private model?: string;
   private agent?: string;
+  private generalWorkspace: string;
   private runner: (input: {
     prompt: string;
     projectPath: string;
@@ -63,6 +68,7 @@ export class Executor {
     this.timeoutMs = opts.timeoutMs ?? opts.timeout ?? Number(process.env.QUARTERDECK_TASK_TIMEOUT_MS ?? 1800000);
     this.model = opts.model;
     this.agent = opts.agent;
+    this.generalWorkspace = opts.generalWorkspace ?? generalWorkspaceDir();
     this.runner = opts.runner ?? runOpencode;
   }
 
@@ -88,10 +94,7 @@ export class Executor {
       const claimed = claimTask(this.db, task.id);
       if (!claimed) continue;
 
-      const project = this.db
-        .prepare("SELECT path FROM projects WHERE id = ?")
-        .get(claimed.project_id) as { path: string } | undefined;
-      const projectPath = project?.path ?? ".";
+      const projectPath = this.resolveProjectPath(claimed);
 
       this.running += 1;
       const p = this.executeTask(claimed, projectPath).finally(() => {
@@ -158,14 +161,31 @@ export class Executor {
     }
   }
 
+  private resolveProjectPath(task: Pick<TaskRow, "id" | "project_id">): string {
+    if (task.project_id) {
+      const project = this.db
+        .prepare("SELECT path FROM projects WHERE id = ?")
+        .get(task.project_id) as { path: string } | undefined;
+      if (project?.path) return project.path;
+    }
+    try {
+      fs.mkdirSync(this.generalWorkspace, { recursive: true });
+    } catch {
+      // best effort; runner will report a spawn/cwd error if unavailable
+    }
+    return this.generalWorkspace;
+  }
+
   // Compatibility alias used by possible callers/tests.
   async runTask(task: { id: string; goal: string; agent: string | null }, projectPath?: string): Promise<void> {
-    const project = projectPath
-      ? { path: projectPath }
-      : (this.db.prepare("SELECT path FROM projects WHERE id = (SELECT project_id FROM tasks WHERE id = ?)").get(task.id) as
-          | { path: string }
-          | undefined);
-    await this.executeTask(task, project?.path ?? projectPath ?? ".");
+    if (projectPath) {
+      await this.executeTask(task, projectPath);
+      return;
+    }
+    const row = this.db
+      .prepare("SELECT id, project_id FROM tasks WHERE id = ?")
+      .get(task.id) as Pick<TaskRow, "id" | "project_id"> | undefined;
+    await this.executeTask(task, this.resolveProjectPath(row ?? { id: task.id, project_id: null }));
   }
 
   async run(task: { id: string; goal: string; agent: string | null }, projectPath?: string): Promise<void> {

@@ -19,6 +19,14 @@ export interface AgentEditorLike {
 
 export const AGENT_PROFILES: readonly AgentProfileDef[] = [
   {
+    name: "general",
+    description: "General-purpose agent for tasks that do not belong to a specific project.",
+    system:
+      "You are the general agent. Help with any task the user asks for without assuming a specific project or repository context. Clarify when requirements are ambiguous, prefer the smallest safe change, verify your work, and report clearly what you did.",
+    tools: { "*": true, platform_delegate: true, platform_wait: true, platform_finish: true, platform_task_status: true },
+    permissions: { edit: "allow", bash: "allow", webfetch: "allow" },
+  },
+  {
     name: "orchestrator",
     description: "Coordinates work, delegates to specialists, keeps changes safe and minimal.",
     system:

@@ -28,6 +28,21 @@ describe("task service", () => {
     expect(task.agent).toBe("orchestrator");
   });
 
+  it("creates a general task without a project", () => {
+    const db = openDatabase(":memory:");
+    const task = createTask(db, { goal: "say hi" });
+    expect(task.project_id).toBeNull();
+    expect(task.agent).toBe("general");
+    expect(readyTasks(db).map((t) => t.id)).toContain(task.id);
+  });
+
+  it("handoff without a project defaults to the general agent", () => {
+    const db = openDatabase(":memory:");
+    const task = handoff(db, { goal: "general goal" });
+    expect(task.project_id).toBeNull();
+    expect(task.agent).toBe("general");
+  });
+
   it("dependencies gate readiness", () => {
     const db = openDatabase(":memory:");
     const dep = createTask(db, { projectPath: "/tmp/p", goal: "dep" });

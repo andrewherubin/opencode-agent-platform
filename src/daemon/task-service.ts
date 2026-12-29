@@ -12,7 +12,7 @@ export interface ProjectRow {
 
 export interface TaskRow {
   id: string;
-  project_id: string;
+  project_id: string | null;
   parent_task_id: string | null;
   root_task_id: string | null;
   title: string;
@@ -48,7 +48,7 @@ export function ensureProject(db: DatabaseSync, projectPath: string, name?: stri
 export function createTask(
   db: DatabaseSync,
   input: {
-    projectPath: string;
+    projectPath?: string;
     goal: string;
     title?: string;
     agent?: string;
@@ -61,7 +61,7 @@ export function createTask(
     policy?: unknown;
   },
 ): TaskRow {
-  const project = ensureProject(db, input.projectPath);
+  const project = input.projectPath ? ensureProject(db, input.projectPath) : undefined;
   const now = Date.now();
   const id = randomUUID();
   const rootID = input.parentTaskID
@@ -77,13 +77,13 @@ export function createTask(
      VALUES (?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     id,
-    project.id,
+    project?.id ?? null,
     input.parentTaskID ?? null,
     input.parentTaskID ? rootID : id,
     input.title ?? input.goal.slice(0, 80),
     input.goal,
     input.priority ?? 0,
-    input.agent ?? null,
+    input.agent ?? (project ? null : "general"),
     JSON.stringify(input.scope ?? {}),
     JSON.stringify(input.acceptance ?? {}),
     JSON.stringify(input.budget ?? {}),
@@ -220,13 +220,13 @@ export function taskTree(db: DatabaseSync, rootID: string): TaskRow[] {
 
 export function handoff(
   db: DatabaseSync,
-  input: { projectPath: string; goal: string; title?: string; agent?: string; budget?: unknown },
+  input: { projectPath?: string; goal: string; title?: string; agent?: string; budget?: unknown },
 ): TaskRow {
   return createTask(db, {
     projectPath: input.projectPath,
     goal: input.goal,
     title: input.title,
-    agent: input.agent ?? "orchestrator",
+    agent: input.agent ?? (input.projectPath ? "orchestrator" : "general"),
     budget: input.budget,
   });
 }

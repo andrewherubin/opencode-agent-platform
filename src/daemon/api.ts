@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { randomUUID } from "node:crypto";
+import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type {
   ApiError,
@@ -30,6 +31,7 @@ import {
 import { DASHBOARD_HTML } from "./dashboard.js";
 import { handleExtendedRoutes } from "./extended-routes.js";
 import { overviewMetrics, listProjectsWithStats } from "./metrics-service.js";
+import { generalWorkspaceDir } from "./paths.js";
 import {
   acquireLease,
   clearCooldown,
@@ -118,6 +120,22 @@ function methodNotAllowed(res: ServerResponse): void {
 
 function asString(value: unknown): string | undefined {
   return typeof value === "string" && value.length > 0 ? value : undefined;
+}
+
+/** Optional project path; the internal general workspace counts as "no project". */
+function asProjectPath(value: unknown): string | undefined {
+  const candidate = asString(value);
+  if (!candidate) return undefined;
+  try {
+    const normalize = (p: string): string => {
+      const resolved = path.resolve(p);
+      return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+    };
+    if (normalize(candidate) === normalize(generalWorkspaceDir())) return undefined;
+  } catch {
+    // fall through and keep the supplied path
+  }
+  return candidate;
 }
 
 function asNumber(value: unknown): number | undefined {
@@ -508,7 +526,7 @@ export async function handleRequest(
 
     if (pathname === "/api/handoff" && method === "POST") {
       const body = await readJsonBody<{ projectPath?: unknown; goal?: unknown; title?: unknown; agent?: unknown; budget?: unknown }>(req);
-      const projectPath = requireString(body.projectPath, "projectPath");
+      const projectPath = asProjectPath(body.projectPath);
       const goal = requireString(body.goal, "goal");
       const task = handoff(db, {
         projectPath,
@@ -535,7 +553,7 @@ export async function handleRequest(
         budget?: unknown;
         policy?: unknown;
       }>(req);
-      const projectPath = requireString(body.projectPath, "projectPath");
+      const projectPath = asProjectPath(body.projectPath);
       const goal = requireString(body.goal, "goal");
       const task = createTask(db, {
         projectPath,
@@ -565,7 +583,7 @@ export async function handleRequest(
 
     if (pathname === "/api/run" && method === "POST") {
       const body = await readJsonBody<{ projectPath?: unknown; prompt?: unknown; goal?: unknown; agent?: unknown; model?: unknown }>(req);
-      const projectPath = requireString(body.projectPath, "projectPath");
+      const projectPath = asProjectPath(body.projectPath);
       const prompt = requireString(body.prompt ?? body.goal, "prompt");
       const task = handoff(db, {
         projectPath,
