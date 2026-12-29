@@ -3,6 +3,7 @@ import {
   candidateFromRef,
   cooldownModelKey,
   cooldownProviderKey,
+  isLocalProvider,
   modelKey,
   type Candidate,
   type ModelRefLike,
@@ -10,6 +11,8 @@ import {
   type RawProvider,
   type RouterState,
 } from "./types.js";
+
+export { isLocalProvider };
 import { fitsContext as fitsContextEstimate } from "./estimate.js";
 
 export interface RankingOptions {
@@ -41,28 +44,11 @@ export const TIER_FREE = 1;
 export const TIER_SUBSCRIPTION = 2;
 export const TIER_PAID = 3;
 
-const LOCAL_PROVIDER_IDS = new Set([
-  "lmstudio",
-  "ollama",
-  "llamacpp",
-  "llama.cpp",
-  "local",
-  "jan",
-  "koboldcpp",
-  "text-generation-webui",
-]);
-
 const BLOCKED_STATUS = new Set(["disabled", "inactive", "unavailable", "deprecated", "removed"]);
 
-/**
- * The managed local fallback is recognised by its well-known provider id. A base URL on loopback
- * is deliberately NOT enough: users (and tests) run ordinary OpenAI-compatible providers on
- * localhost, and those should be ranked as normal cloud/custom providers, not as the tiny
- * LM Studio fallback that the router is allowed to start and stop.
- */
-export function isLocalProvider(providerID: string): boolean {
-  return LOCAL_PROVIDER_IDS.has(providerID.trim().toLowerCase());
-}
+// Local provider detection lives in types.ts (shared with candidateFromRef). It is based on
+// known local provider IDs, never on loopback base URL: users run ordinary OpenAI-compatible
+// providers on localhost and those must not be treated as the managed local fallback.
 
 function finiteNumber(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;

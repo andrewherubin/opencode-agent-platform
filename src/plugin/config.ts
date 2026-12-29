@@ -29,7 +29,8 @@ export interface RouterConfig {
   manualModel?: string;
 }
 
-export const DEFAULT_LOCAL_MODEL = "nvidia/nemotron-3-nano-4b";
+// When localModel is not explicitly configured, the router auto-detects local models from inventory.
+export const DEFAULT_LOCAL_MODEL = "";
 export const DEFAULT_STORAGE_KEY = "smart-router:state:v1";
 export const DEFAULT_LOCAL_URL = "http://127.0.0.1:1234/v1";
 

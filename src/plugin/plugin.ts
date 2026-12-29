@@ -709,7 +709,8 @@ export default Plugin.define({
       // ignore
     }
 
-    log(`info quarterdeck plugin ready daemon=${daemon.baseURL} local=${config.localFallback ? config.localModel : "off"}`);
+    const localLabel = config.localFallback ? (config.localModel || "auto") : "off";
+    log(`info quarterdeck plugin ready daemon=${daemon.baseURL} local=${localLabel}`);
 
     return async () => {
       for (const cleanup of cleanups.reverse()) {
