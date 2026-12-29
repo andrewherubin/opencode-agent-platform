@@ -310,13 +310,24 @@ export default Executor;
 export function recoverInterruptedTasks(db: DatabaseSync): number {
   try {
     const now = Date.now();
+    // Collect session IDs of tasks about to be interrupted for logging.
+    const runningTasks = db.prepare("SELECT id, title FROM tasks WHERE status = 'running'").all() as Array<{ id: string; title: string }>;
+    const activeSessions = db.prepare("SELECT id, task_id FROM sessions WHERE status = 'active'").all() as Array<{ id: string; task_id: string | null }>;
     const info = db
       .prepare(
         "UPDATE tasks SET status = 'failed', result = ?, updated_at = ?, completed_at = COALESCE(completed_at, ?) WHERE status = 'running'",
       )
       .run(JSON.stringify({ reason: "interrupted: daemon restarted" }), now, now);
-    db.prepare("UPDATE sessions SET status = 'interrupted', ended_at = ?, updated_at = ? WHERE status = 'active'").run(now, now);
-    return Number((info as { changes?: number }).changes ?? 0);
+    const sessionInfo = db.prepare("UPDATE sessions SET status = 'interrupted', ended_at = ?, updated_at = ? WHERE status = 'active'").run(now, now);
+    const taskCount = Number((info as { changes?: number }).changes ?? 0);
+    const sessionCount = Number((sessionInfo as { changes?: number }).changes ?? 0);
+    if (taskCount > 0 || sessionCount > 0) {
+      // Log recovery details for debugging; use a simple console since this runs before log service in some callers.
+      console.log(`[recovery] interrupted ${taskCount} task(s) and ${sessionCount} session(s)`);
+      for (const t of runningTasks) console.log(`[recovery] task interrupted: ${t.id} ${t.title}`);
+      for (const s of activeSessions) console.log(`[recovery] session interrupted: ${s.id} task=${s.task_id}`);
+    }
+    return taskCount;
   } catch {
     return 0;
   }

@@ -83,6 +83,11 @@ const logs = createLogService({
 });
 
 const recovered = recoverInterruptedTasks(db);
+if (recovered > 0) {
+  logs.log("info", "daemon", "tasks.recovered_interrupted", "Recovered interrupted tasks on startup", {
+    count: recovered,
+  });
+}
 const executor = new Executor(db, {
   maxConcurrent: 2,
   pollMs: 500,

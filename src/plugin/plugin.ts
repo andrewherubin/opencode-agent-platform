@@ -192,9 +192,16 @@ function buildHost(args: {
     now: () => nowMs(),
     log,
 
-    async reportCooldown(keys: string[], assessment: unknown, ts: number): Promise<void> {
-      // No dedicated cooldown endpoint in daemon; best-effort report for observability.
-      await daemon.post("/api/cooldowns/report", { keys, assessment, now: ts });
+    async reportCooldown(keys: string[], assessment: unknown, _ts: number): Promise<void> {
+      const a = (assessment ?? {}) as Record<string, unknown>;
+      await daemon.post("/api/cooldowns/report", {
+        keys,
+        kind: a.kind,
+        reason: a.reason,
+        until: a.until,
+        scope: a.scope,
+        hits: 1,
+      });
     },
 
     async reportIssue(issue: Issue, ts: number): Promise<void> {
@@ -369,6 +376,7 @@ export default Plugin.define({
 
     // Track OpenCode-originated prompts as platform tasks (origin=opencode; never executed by daemon executor).
     const opencodeSessions = new Map<string, { taskID: string; messageID?: string; child: boolean }>();
+    const sessionModels = new Map<string, { providerID: string; modelID: string }>();
     const DAEMON_TASK_ID = process.env.QUARTERDECK_TASK_ID;
     const subagentPrefix = /^You are a subagent spawned by another session\.\s*/i;
     const ensureOpencodeTask = async (event: any): Promise<void> => {
@@ -380,6 +388,20 @@ export default Plugin.define({
         const messageID = asString(event?.messageID);
         const existing = opencodeSessions.get(sid);
         if (existing && (!messageID || existing.messageID === messageID)) return;
+        // If plugin restarted, in-memory map is empty; check daemon for an existing task for this session.
+        if (!existing) {
+          try {
+            const listed = await daemon.get<{ items?: Array<{ id: string; policy?: string; status?: string }> }>("/api/tasks");
+            const match = (listed?.items ?? []).find((t) => {
+              try { return (JSON.parse(t.policy || "{}") as { sessionID?: string }).sessionID === sid; } catch { return false; }
+            });
+            if (match?.id) {
+              opencodeSessions.set(sid, { taskID: match.id, messageID, child: false });
+              log(`info restored existing task ${match.id} for session ${sid}`);
+              return;
+            }
+          } catch { /* ignore */ }
+        }
         const snapshot = await host.getSession?.(sid);
         const rawText = typeof event?.prompt?.text === "string" ? event.prompt.text : "";
         if (!rawText.trim()) return;
@@ -455,10 +477,26 @@ export default Plugin.define({
               const providerID = asString(data.providerID) ?? asString(asRecord(data.model)?.providerID) ?? "unknown";
               const modelID = asString(data.modelID) ?? asString(asRecord(data.model)?.id) ?? asString(asRecord(data.model)?.modelID) ?? "unknown";
               const usage = asRecord(data.usage) ?? data;
+              const sidForTask = asString(data.sessionID);
+              let taskID = asString(data.taskID);
+              if (!taskID && sidForTask) {
+                const entry = opencodeSessions.get(sidForTask);
+                if (entry?.taskID) taskID = entry.taskID;
+                else {
+                  try {
+                    const listed = await daemon.get<{ items?: Array<{ id: string; policy?: string }> }>("/api/tasks");
+                    const match = (listed?.items ?? []).find((t) => {
+                      try { return (JSON.parse(t.policy || "{}") as { sessionID?: string }).sessionID === sidForTask; } catch { return false; }
+                    });
+                    if (match?.id) taskID = match.id;
+                  } catch { /* ignore */ }
+                }
+              }
               const call = {
                 id: asString(data.id) ?? randomUUID(),
-                sessionID: asString(data.sessionID),
-                taskID: asString(data.taskID),
+                // OpenCode session IDs are not daemon session rows; omit to satisfy FK.
+                sessionID: undefined,
+                taskID,
                 agent: asString(data.agent),
                 requestKind: asString(data.requestKind) ?? "chat",
                 origin: asString(data.origin) ?? "plugin",
@@ -480,8 +518,75 @@ export default Plugin.define({
                 completedAt: asNumber(data.completedAt) ?? nowMs(),
               };
               await daemon.post("/api/calls", call);
+            } else if (type === "session.model.selected") {
+              const sid = asString(data.sessionID) ?? asString(asRecord(data.session)?.id);
+              const model = asRecord(data.model);
+              const providerID = asString(model?.providerID);
+              const modelID = asString(model?.id);
+              if (sid && providerID && modelID) sessionModels.set(sid, { providerID, modelID });
             } else if (type === "session.step.ended") {
-              // Step boundary observed; no daemon endpoint needed beyond usage/call reports.
+              const sid = asString(data.sessionID) ?? asString(asRecord(data.session)?.id);
+              const tokens = asRecord(data.tokens) ?? {};
+              const cache = asRecord(tokens.cache) ?? {};
+              const finish = asString(data.finish) ?? "stop";
+              let providerID: string | undefined;
+              let modelID: string | undefined;
+              const tracked = sid ? sessionModels.get(sid) : undefined;
+              if (tracked) { providerID = tracked.providerID; modelID = tracked.modelID; }
+              if ((!providerID || !modelID) && sid) {
+                const snap = await host.getSession?.(sid);
+                const m = asRecord(snap?.model);
+                providerID = providerID ?? asString(m?.providerID);
+                modelID = modelID ?? asString(m?.id) ?? asString(m?.modelID);
+              }
+              log(`info step.ended sid=${sid} provider=${providerID} model=${modelID} tracked=${tracked ? "yes" : "no"}`);
+              if (sid && providerID && modelID) {
+                let taskID = opencodeSessions.get(sid)?.taskID;
+                if (!taskID) {
+                  try {
+                    const listed = await daemon.get<{ items?: Array<{ id: string; policy?: string }> }>("/api/tasks");
+                    const match = (listed?.items ?? []).find((t) => {
+                      try { return (JSON.parse(t.policy || "{}") as { sessionID?: string }).sessionID === sid; } catch { return false; }
+                    });
+                    if (match?.id) {
+                      taskID = match.id;
+                      opencodeSessions.set(sid, { taskID: match.id, child: false });
+                      log(`info restored task ${taskID} for session ${sid} after plugin restart`);
+                    }
+                  } catch { /* ignore */ }
+                }
+                const agent = (await host.getSession?.(sid))?.agent;
+                const cost = asNumber(data.cost) ?? 0;
+                const call = {
+                  id: randomUUID(),
+                  // OpenCode session IDs are not daemon session rows; omit to satisfy the FK.
+                  sessionID: undefined,
+                  taskID,
+                  agent: asString(agent),
+                  requestKind: "chat",
+                  origin: "plugin.event",
+                  providerID,
+                  modelID,
+                  tier: "paid",
+                  inputTokens: asNumber(tokens.input) ?? 0,
+                  outputTokens: asNumber(tokens.output) ?? 0,
+                  reasoningTokens: asNumber(tokens.reasoning) ?? 0,
+                  cacheReadTokens: asNumber(cache.read) ?? 0,
+                  cacheWriteTokens: asNumber(cache.write) ?? 0,
+                  reportedCost: cost,
+                  estimatedCost: cost,
+                  latencyMs: undefined,
+                  finishReason: finish,
+                  status: finish === "error" ? "error" : "ok",
+                  errorKind: finish === "error" ? "error" : undefined,
+                  startedAt: nowMs(),
+                  completedAt: nowMs(),
+                };
+                const r = await daemon.post("/api/calls", call);
+                log(`info posted call result=${r ? "ok" : "fail"}`);
+              } else {
+                log(`info skip call missing model`);
+              }
             } else if (type === "session.idle") {
               const sessionID = asString(data.sessionID) ?? asString(asRecord(data.session)?.id);
               if (sessionID) {
@@ -511,9 +616,25 @@ export default Plugin.define({
                 const modelID = asString(data.modelID) ?? asString(asRecord(data.model)?.id);
                 if (providerID && modelID) {
                   const usage = asRecord(data.usage) ?? {};
+                  let execTaskID = asString(data.taskID);
+                  if (!execTaskID && sessionID) {
+                    const entry = opencodeSessions.get(sessionID);
+                    if (entry?.taskID) execTaskID = entry.taskID;
+                    else {
+                      try {
+                        const listed = await daemon.get<{ items?: Array<{ id: string; policy?: string }> }>("/api/tasks");
+                        const match = (listed?.items ?? []).find((t) => {
+                          try { return (JSON.parse(t.policy || "{}") as { sessionID?: string }).sessionID === sessionID; } catch { return false; }
+                        });
+                        if (match?.id) execTaskID = match.id;
+                      } catch { /* ignore */ }
+                    }
+                  }
                   await daemon.post("/api/calls", {
                     id: asString(data.id) ?? randomUUID(),
-                    sessionID,
+                    // OpenCode session IDs are not daemon session rows; omit to satisfy FK.
+                    sessionID: undefined,
+                    taskID: execTaskID,
                     requestKind: asString(data.requestKind) ?? "execution",
                     origin: asString(data.origin) ?? "plugin.event",
                     providerID,

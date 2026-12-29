@@ -347,18 +347,38 @@ export async function handleRequest(
     if (pathname === "/api/cooldowns/report" && method === "POST") {
       const body = await readJsonBody<{
         key?: unknown;
+        keys?: unknown;
+        kind?: unknown;
         scope?: unknown;
         reason?: unknown;
         until?: unknown;
         hits?: unknown;
+        assessment?: unknown;
       }>(req);
-      const key = requireString(body.key, "key");
-      const scope = asString(body.scope) ?? "model";
-      const reason = asString(body.reason) ?? "reported";
-      const until = requireNumber(body.until, "until");
-      const hits = asNumber(body.hits);
-      upsertCooldown(db, { key, scope, reason, until, hits });
-      sendJson(res, 200, { ok: true, key });
+      // Support both the flattened protocol shape ({ keys, kind, reason, until, ... })
+      // and the legacy single-key shape ({ key, scope, reason, until, hits }).
+      let keys: string[] = [];
+      if (Array.isArray(body.keys)) keys = body.keys.map((k) => String(k)).filter(Boolean);
+      if (typeof body.key === "string" && body.key.trim()) keys.push(body.key.trim());
+      // Back-compat: accept { keys, assessment, now } from older plugins.
+      const assessment = (body.assessment && typeof body.assessment === "object") ? (body.assessment as Record<string, unknown>) : undefined;
+      if (assessment && Array.isArray(assessment.keys)) {
+        for (const k of assessment.keys as unknown[]) if (typeof k === "string" && k.trim()) keys.push(k.trim());
+      }
+      if (keys.length === 0) {
+        sendError(res, 400, "bad_request", "missing required field: keys");
+        return;
+      }
+      const scope = asString(body.scope) ?? asString(assessment?.scope) ?? "model";
+      const reason = asString(body.reason) ?? asString(assessment?.reason) ?? asString(body.kind) ?? asString(assessment?.kind) ?? "reported";
+      const untilRaw = body.until ?? assessment?.until;
+      const until = requireNumber(untilRaw, "until");
+      const hits = asNumber(body.hits) ?? asNumber(assessment?.hits);
+      const unique = Array.from(new Set(keys));
+      for (const key of unique) {
+        upsertCooldown(db, { key, scope, reason, until, hits });
+      }
+      sendJson(res, 200, { ok: true, keys: unique });
       return;
     }
 
