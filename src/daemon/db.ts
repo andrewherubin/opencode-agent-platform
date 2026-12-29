@@ -29,20 +29,26 @@ export function runMigrations(db: DatabaseSync): void {
     ),
   );
 
-  for (const migration of MIGRATIONS) {
-    if (applied.has(migration.version)) continue;
-    db.exec("BEGIN IMMEDIATE;");
-    try {
-      db.exec(migration.sql);
-      db.prepare("INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)").run(
-        migration.version,
-        migration.name,
-        Date.now(),
-      );
-      db.exec("COMMIT;");
-    } catch (error) {
-      db.exec("ROLLBACK;");
-      throw error;
+  // Table rebuilds (e.g. making tasks.project_id nullable) must run without FK enforcement.
+  db.exec("PRAGMA foreign_keys = OFF;");
+  try {
+    for (const migration of MIGRATIONS) {
+      if (applied.has(migration.version)) continue;
+      db.exec("BEGIN IMMEDIATE;");
+      try {
+        db.exec(migration.sql);
+        db.prepare("INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)").run(
+          migration.version,
+          migration.name,
+          Date.now(),
+        );
+        db.exec("COMMIT;");
+      } catch (error) {
+        db.exec("ROLLBACK;");
+        throw error;
+      }
     }
+  } finally {
+    db.exec("PRAGMA foreign_keys = ON;");
   }
 }

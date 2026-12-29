@@ -16,7 +16,7 @@ function usage(): string {
 
 Usage:
   agentos daemon status
-  agentos run "<prompt>" --project <path> [--agent <name>] [--model provider/model] [--wait]
+  agentos run "<prompt>" [--project <path>] [--agent <name>] [--model provider/model] [--wait]
   agentos task list [--project <path>] [--status <status>]
   agentos task show <id>
   agentos task cancel <id>
@@ -116,13 +116,12 @@ async function cmdRun(argv: string[]): Promise<void> {
   const model = asString(flags.model);
   const wait = flags.wait === true;
 
-  if (!prompt) fail("missing_prompt", { usage: 'agentos run "<prompt>" --project <path> [--agent <name>] [--model provider/model] [--wait]' });
-  if (!project) fail("missing_project", { usage: 'agentos run "<prompt>" --project <path> [--agent <name>] [--model provider/model] [--wait]' });
+  if (!prompt) fail("missing_prompt", { usage: 'agentos run "<prompt>" [--project <path>] [--agent <name>] [--model provider/model] [--wait]' });
 
   const payload: Record<string, unknown> = {
-    projectPath: project,
     goal: prompt,
   };
+  if (project) payload.projectPath = project;
   if (agent) payload.agent = agent;
   if (model) payload.policy = { model };
 

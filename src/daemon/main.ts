@@ -6,14 +6,7 @@ import { openDatabase } from "./db.js";
 import { handleRequest } from "./api.js";
 import { serveStatic } from "./static.js";
 import { Executor, recoverInterruptedTasks } from "./executor.js";
-
-function platformHome(): string {
-  if (process.env.AGENT_PLATFORM_HOME) return process.env.AGENT_PLATFORM_HOME;
-  if (process.platform === "win32") {
-    return path.join(process.env.LOCALAPPDATA ?? path.join(os.homedir(), "AppData", "Local"), "quarterdeck");
-  }
-  return path.join(os.homedir(), ".local", "share", "quarterdeck");
-}
+import { ensureGeneralWorkspaceDir, platformHome } from "./paths.js";
 
 function legacyHome(): string {
   // Only the OS-default legacy location; AGENT_PLATFORM_HOME always points at the new home.
@@ -45,10 +38,11 @@ function migrateLegacyHome(newHome: string): void {
 const home = platformHome();
 migrateLegacyHome(home);
 mkdirSync(home, { recursive: true });
+const generalWorkspace = ensureGeneralWorkspaceDir(home);
 const dbPath = process.env.AGENT_PLATFORM_DB ?? path.join(home, "platform.db");
 const db = openDatabase(dbPath);
 const recovered = recoverInterruptedTasks(db);
-const executor = new Executor(db, { maxConcurrent: 2, pollMs: 500 });
+const executor = new Executor(db, { maxConcurrent: 2, pollMs: 500, generalWorkspace });
 const port = Number(process.env.AGENT_PLATFORM_PORT ?? 4097);
 const startedAt = Date.now();
 function readVersion(): string {

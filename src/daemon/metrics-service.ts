@@ -35,7 +35,7 @@ export function overviewMetrics(db: DatabaseSync) {
     FROM model_calls GROUP BY COALESCE(agent,'unknown') ORDER BY calls DESC`).all();
 
   const byProject = db.prepare(`
-    SELECT COALESCE(p.name, 'unassigned') as project, p.path as projectPath,
+    SELECT COALESCE(p.name, 'General') as project, p.path as projectPath,
       COUNT(mc.id) as calls,
       SUM(mc.input_tokens + mc.output_tokens) as totalTokens,
       SUM(mc.estimated_cost) as estimatedCost,

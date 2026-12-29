@@ -271,4 +271,46 @@ CREATE INDEX IF NOT EXISTS idx_alerts_created ON alerts(created_at);
 CREATE INDEX IF NOT EXISTS idx_events_created ON events(created_at);
 `,
   },
+  {
+    version: 2,
+    name: "tasks_optional_project",
+    sql: `
+CREATE TABLE tasks_new (
+  id TEXT PRIMARY KEY,
+  project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+  parent_task_id TEXT REFERENCES tasks(id) ON DELETE SET NULL,
+  root_task_id TEXT REFERENCES tasks(id) ON DELETE SET NULL,
+  title TEXT NOT NULL,
+  goal TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'queued',
+  priority INTEGER NOT NULL DEFAULT 0,
+  agent TEXT,
+  scope TEXT NOT NULL DEFAULT '{}',
+  acceptance TEXT NOT NULL DEFAULT '{}',
+  budget TEXT NOT NULL DEFAULT '{}',
+  policy TEXT NOT NULL DEFAULT '{}',
+  result TEXT,
+  created_at INTEGER NOT NULL,
+  started_at INTEGER,
+  completed_at INTEGER,
+  updated_at INTEGER NOT NULL
+);
+
+INSERT INTO tasks_new
+  (id, project_id, parent_task_id, root_task_id, title, goal, status, priority, agent,
+   scope, acceptance, budget, policy, result, created_at, started_at, completed_at, updated_at)
+SELECT
+  id, project_id, parent_task_id, root_task_id, title, goal, status, priority, agent,
+  scope, acceptance, budget, policy, result, created_at, started_at, completed_at, updated_at
+FROM tasks;
+
+DROP TABLE tasks;
+ALTER TABLE tasks_new RENAME TO tasks;
+
+CREATE INDEX IF NOT EXISTS idx_tasks_project ON tasks(project_id);
+CREATE INDEX IF NOT EXISTS idx_tasks_parent ON tasks(parent_task_id);
+CREATE INDEX IF NOT EXISTS idx_tasks_root ON tasks(root_task_id);
+CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
+`,
+  },
 ];

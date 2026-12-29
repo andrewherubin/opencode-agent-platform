@@ -12,7 +12,15 @@ Base: `http://127.0.0.1:4097`
 - `POST /api/projects/:id/onboard` `{ mode?: "agent" | "local" }` → `{ task }`
   - mode "agent" (default): creates a task run by the orchestrator agent with a structured onboarding prompt
   - mode "local": ports minimal context files (AGENTS.md + skills) immediately, returns `{ task: null, applied: string[] }`
-- `DELETE /api/projects/:id` → `{ ok: true }`
+- `DELETE /api/projects/:id` → `{ ok: true }` (tasks in that project remain, with `project_id: null`)
+
+## Tasks and runs
+- `projectPath` is optional on task/run endpoints. When omitted (or equal to the internal general workspace), the task is created with `project_id: null`.
+- Tasks without a project default to the `general` agent when no `agent` is supplied; the daemon executor runs them in `<platform home>/general`.
+- `POST /api/run` `{ projectPath?, prompt, agent?, model? }` → `{ task }`
+- `POST /api/tasks` `{ projectPath?, goal, title?, agent?, parentTaskID?, dependsOn?, priority?, scope?, acceptance?, budget?, policy? }` → `{ task }`
+- `POST /api/handoff` `{ projectPath?, goal, title?, agent?, budget? }` → `{ task }`
+- `GET /api/tasks?projectPath=&status=&rootTaskID=` → `{ items: Task[] }` (`projectPath` filter matches registered projects; omit it to include general tasks).
 
 ## Settings
 - `GET /api/settings` → `{ settings: { allowPaid, localModel, lmsContextLength, outputReserve, localFallback, manualModel, retentionDays, warnThreshold, criticalThreshold } }`

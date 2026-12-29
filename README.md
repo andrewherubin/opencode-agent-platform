@@ -8,6 +8,7 @@ Self-hosted agent platform built on top of OpenCode V2.
 - **Standalone-first**: prompting and orchestration go through the platform; OpenCode is used as an execution backend when needed
 - **Orchestration**: hand off work to agents that can spin up sub-agents (task DAG, sign-off)
 - **Dashboard**: `http://127.0.0.1:4097`
+- **Projects optional**: run the `general` agent without registering a project; project folders add repo context and onboarding
 
 ## Status
 
