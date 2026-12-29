@@ -274,6 +274,14 @@ function ProjectsPage({projects, refresh, onSelect}: {projects: Project[]; refre
     try { const r = await postJson<{task?: Task; applied?: string[]}>(`/api/projects/${id}/onboard`, { mode }); setWizardMsg({kind:"ok", text: mode === "local" ? `Applied: ${(r.applied||[]).join(", ") || "already set up"}` : `Onboarding task started (${shortId(r.task?.id)})`}); setDetailId(id); await refresh(); await loadDetail(id); } catch (err) { setWizardMsg({kind:"error", text:String(err)}); }
   }
 
+  async function pickDirectory(set: (v: string) => void) {
+    const api = (window as unknown as { quarterdeck?: { selectDirectory?: () => Promise<string | null> } }).quarterdeck;
+    if (!api?.selectDirectory) return;
+    const v = await api.selectDirectory();
+    if (typeof v === "string" && v) set(v);
+  }
+  const canPickDirectory = typeof (window as unknown as { quarterdeck?: { selectDirectory?: unknown } }).quarterdeck?.selectDirectory === "function";
+
   return (
     <div className="grid" style={{gap:16}}>
       <div className="grid cards">
@@ -287,7 +295,13 @@ function ProjectsPage({projects, refresh, onSelect}: {projects: Project[]; refre
         <div className="card">
           <div className="cardHeader"><div><h2 className="cardTitle">Add a project</h2><p className="cardSub">Projects are optional. Register an existing folder to give agents project context, or use the onboarding wizard.</p></div><button className="btn primary" onClick={()=>{setWizardOpen(true); setWizardStep(1); setWizardScan(null); setWizardMsg(null);}}>Onboarding wizard</button></div>
           <form onSubmit={addProject} className="formGrid">
-            <div className="full"><label>Project path</label><input value={newPath} onChange={e=>setNewPath(e.target.value)} placeholder="C:\\path\\to\\project" /></div>
+            <div className="full">
+              <label>Project path</label>
+              <div style={{display:"flex",gap:8}}>
+                <input value={newPath} onChange={e=>setNewPath(e.target.value)} placeholder="C:\\path\\to\\project" style={{flex:1}} />
+                {canPickDirectory && <button type="button" className="btn ghost" onClick={()=>void pickDirectory(setNewPath)}>Browse…</button>}
+              </div>
+            </div>
             <div><label>Name (optional)</label><input value={newName} onChange={e=>setNewName(e.target.value)} placeholder="My project" /></div>
             <div style={{display:"flex",alignItems:"end"}}><button className="btn primary" type="submit">Add project</button></div>
           </form>
@@ -324,7 +338,13 @@ function ProjectsPage({projects, refresh, onSelect}: {projects: Project[]; refre
           <div className="cardHeader"><div><h2 className="cardTitle">Onboarding wizard — step {wizardStep} of 3</h2><p className="cardSub">{wizardStep===1 ? "Choose a project folder" : wizardStep===2 ? "Review scan results" : "Choose how to onboard"}</p></div><button className="btn ghost" onClick={()=>setWizardOpen(false)}>Close</button></div>
           {wizardStep === 1 && (
             <div className="formGrid">
-              <div className="full"><label>Project path</label><input value={wizardPath} onChange={e=>setWizardPath(e.target.value)} placeholder="C:\\path\\to\\project" /></div>
+              <div className="full">
+                <label>Project path</label>
+                <div style={{display:"flex",gap:8}}>
+                  <input value={wizardPath} onChange={e=>setWizardPath(e.target.value)} placeholder="C:\\path\\to\\project" style={{flex:1}} />
+                  {canPickDirectory && <button type="button" className="btn ghost" onClick={()=>void pickDirectory(setWizardPath)}>Browse…</button>}
+                </div>
+              </div>
               <div><button className="btn primary" onClick={wizardStep2}>Scan project</button></div>
             </div>
           )}
