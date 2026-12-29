@@ -1,6 +1,6 @@
 ---
 name: codebase-map
-description: Quick map of the opencode-agent-platform repository structure and entry points.
+description: Quick map of the quarterdeck repository structure and entry points.
 ---
 
 # Codebase Map

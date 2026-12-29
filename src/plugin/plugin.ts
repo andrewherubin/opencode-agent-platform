@@ -524,7 +524,7 @@ export default Plugin.define({
       // ignore
     }
 
-    log(`info agent-platform plugin ready daemon=${daemon.baseURL} local=${config.localFallback ? config.localModel : "off"}`);
+    log(`info quarterdeck plugin ready daemon=${daemon.baseURL} local=${config.localFallback ? config.localModel : "off"}`);
 
     return async () => {
       for (const cleanup of cleanups.reverse()) {

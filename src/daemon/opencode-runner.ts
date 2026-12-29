@@ -14,6 +14,7 @@ export interface OpencodeRunInput {
   timeoutMs?: number;
   timeout?: number;
   format?: "json" | "default" | "plain";
+  onEvent?: (event: unknown, raw: string) => void;
 }
 
 export interface OpencodeRunResult {
@@ -79,7 +80,7 @@ export async function runOpencode(input: OpencodeRunInput): Promise<OpencodeRunR
   if (input.model) args.push("--model", input.model);
   args.push(input.prompt);
 
-  const timeoutMs = input.timeoutMs ?? input.timeout ?? 120000;
+  const timeoutMs = input.timeoutMs ?? input.timeout ?? Number(process.env.QUARTERDECK_TASK_TIMEOUT_MS ?? 1800000);
 
   return new Promise<OpencodeRunResult>((resolve) => {
     const useShell = process.platform === "win32" && /\.(cmd|bat|ps1)$/i.test(binary);
@@ -97,8 +98,22 @@ export async function runOpencode(input: OpencodeRunInput): Promise<OpencodeRunR
 
     child.stdout?.setEncoding("utf8");
     child.stderr?.setEncoding("utf8");
+    let lineBuffer = "";
     child.stdout?.on("data", (chunk: string) => {
       stdout += chunk;
+      if (!input.onEvent) return;
+      lineBuffer += chunk;
+      const lines = lineBuffer.split(/\r?\n/);
+      lineBuffer = lines.pop() ?? "";
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+        try {
+          input.onEvent(JSON.parse(trimmed), trimmed);
+        } catch {
+          input.onEvent(trimmed, trimmed);
+        }
+      }
     });
     child.stderr?.on("data", (chunk: string) => {
       stderr += chunk;

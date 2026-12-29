@@ -86,7 +86,7 @@ const FREE_MODEL_CONFIG = {
   "acme/omega": { name: "Gemini Flash Explore Free", context: 1_000_000 },
 } as const;
 
-describe.skipIf(!cli)("OpenCode end-to-end (built agent-platform plugin in a real standalone run)", () => {
+describe.skipIf(!cli)("OpenCode end-to-end (built quarterdeck plugin in a real standalone run)", () => {
   let mock: MockProvider;
   let tempRoot: string;
   let workspace: string;
@@ -171,7 +171,7 @@ describe.skipIf(!cli)("OpenCode end-to-end (built agent-platform plugin in a rea
     );
     const stdout = clean(result.stdout);
     const stderr = clean(result.stderr);
-    // The agent-platform plugin logs to console (captured in stdout/stderr), not to SMART_ROUTER_LOG_FILE.
+    // The quarterdeck plugin logs to console (captured in stdout/stderr), not to SMART_ROUTER_LOG_FILE.
     const log = `${stdout}\n${stderr}`;
     if (result.timedOut || result.code !== 0) {
       throw new Error(

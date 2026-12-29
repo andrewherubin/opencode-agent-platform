@@ -5,9 +5,17 @@ import path from "node:path";
 import { openDatabase } from "./db.js";
 import { handleRequest } from "./api.js";
 import { serveStatic } from "./static.js";
-import { Executor } from "./executor.js";
+import { Executor, recoverInterruptedTasks } from "./executor.js";
 
 function platformHome(): string {
+  if (process.env.AGENT_PLATFORM_HOME) return process.env.AGENT_PLATFORM_HOME;
+  if (process.platform === "win32") {
+    return path.join(process.env.LOCALAPPDATA ?? path.join(os.homedir(), "AppData", "Local"), "quarterdeck");
+  }
+  return path.join(os.homedir(), ".local", "share", "quarterdeck");
+}
+
+function legacyHome(): string {
   if (process.env.AGENT_PLATFORM_HOME) return process.env.AGENT_PLATFORM_HOME;
   if (process.platform === "win32") {
     return path.join(process.env.LOCALAPPDATA ?? path.join(os.homedir(), "AppData", "Local"), "opencode-agent-platform");
@@ -15,10 +23,31 @@ function platformHome(): string {
   return path.join(os.homedir(), ".local", "share", "opencode-agent-platform");
 }
 
+function migrateLegacyHome(newHome: string): void {
+  try {
+    if (fs.existsSync(path.join(newHome, "platform.db"))) return;
+    const oldHome = legacyHome();
+    if (!fs.existsSync(oldHome)) return;
+    fs.mkdirSync(newHome, { recursive: true });
+    for (const entry of fs.readdirSync(oldHome)) {
+      const from = path.join(oldHome, entry);
+      const to = path.join(newHome, entry);
+      try {
+        if (fs.statSync(from).isFile()) fs.copyFileSync(from, to);
+      } catch { /* ignore */ }
+    }
+    console.log(`migrated legacy data from ${oldHome} -> ${newHome}`);
+  } catch {
+    // migration is best-effort
+  }
+}
+
 const home = platformHome();
+migrateLegacyHome(home);
 mkdirSync(home, { recursive: true });
 const dbPath = process.env.AGENT_PLATFORM_DB ?? path.join(home, "platform.db");
 const db = openDatabase(dbPath);
+const recovered = recoverInterruptedTasks(db);
 const executor = new Executor(db, { maxConcurrent: 2, pollMs: 500 });
 const port = Number(process.env.AGENT_PLATFORM_PORT ?? 4097);
 const startedAt = Date.now();
@@ -26,9 +55,9 @@ function readVersion(): string {
   try {
     const pkgPath = path.resolve(process.cwd(), "package.json");
     const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8")) as { version?: string };
-    return pkg.version || "0.2.0";
+    return pkg.version || "0.3.0";
   } catch {
-    return "0.2.0";
+    return "0.3.0";
   }
 }
 const version = readVersion();
@@ -51,7 +80,7 @@ const server = http.createServer((req, res) => {
 
 server.listen(port, "127.0.0.1", () => {
   executor.start();
-  console.log(`agent-platformd listening on 127.0.0.1:${port} db=${dbPath}`);
+  console.log(`Quarterdeck daemon listening on 127.0.0.1:${port} db=${dbPath}${recovered ? ` recovered=${recovered}` : ""}`);
 });
 
 const shutdown = (): void => {

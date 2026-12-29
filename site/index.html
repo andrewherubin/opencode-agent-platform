@@ -3,7 +3,8 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Helm</title>
+  <link rel="icon" type="image/png" href="icon.png" />
+  <title>Quarterdeck</title>
   <meta name="description" content="A standalone desktop app for local-first AI agent orchestration, routing, and usage monitoring." />
   <style>
     :root { --bg:#0b1020; --panel:#121a33; --panel2:#0f1730; --text:#e6e9f2; --muted:#9fb0d9; --line:#243055; --accent:#6ea8ff; --accent2:#7ee0b0; }
@@ -61,11 +62,11 @@
 <body>
   <div class="wrap">
     <div class="nav">
-      <div class="brand">Helm</div>
+      <div class="brand" style="display:flex;align-items:center;gap:10px"><img src="icon.png" alt="Quarterdeck logo" style="width:32px;height:32px;border-radius:8px" />Quarterdeck</div>
       <div class="navlinks">
         <a href="#features">Features</a>
         <a href="#how">How it works</a>
-        <a href="https://github.com/andrewherubin/opencode-agent-platform" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://github.com/andrewherubin/quarterdeck" target="_blank" rel="noopener">GitHub</a>
       </div>
     </div>
 
@@ -74,8 +75,8 @@
         <h1>Run agents locally. Route smart. Stay in control.</h1>
         <p class="lead">A standalone desktop app for handing work to AI agents. It routes each request to the best available model (local first, then free, then paid), tracks token usage and costs, and gives you a clear dashboard for everything.</p>
         <div class="cta">
-          <a class="btn primary" id="downloadBtn" href="https://github.com/andrewherubin/opencode-agent-platform/releases/latest">Download for Windows</a>
-          <a class="btn secondary" href="https://github.com/andrewherubin/opencode-agent-platform" target="_blank" rel="noopener">View on GitHub</a>
+          <a class="btn primary" id="downloadBtn" href="https://github.com/andrewherubin/quarterdeck/releases/latest">Download for Windows</a>
+          <a class="btn secondary" href="https://github.com/andrewherubin/quarterdeck" target="_blank" rel="noopener">View on GitHub</a>
         </div>
         <div class="meta" id="releaseMeta">One-click installer (.exe) · Windows · Runs locally on your machine</div>
       </div>
@@ -113,26 +114,26 @@
     <section class="section">
       <div class="panel download">
         <div>
-          <h2>Download Helm</h2>
+          <h2>Download Quarterdeck</h2>
           <p>Windows desktop installer. Local-first. No browser required.</p>
         </div>
         <div class="cta">
-          <a class="btn primary" id="downloadBtn2" href="https://github.com/andrewherubin/opencode-agent-platform/releases/latest">Download installer</a>
-          <a class="btn secondary" href="https://github.com/andrewherubin/opencode-agent-platform/releases" target="_blank" rel="noopener">All releases</a>
+          <a class="btn primary" id="downloadBtn2" href="https://github.com/andrewherubin/quarterdeck/releases/latest">Download installer</a>
+          <a class="btn secondary" href="https://github.com/andrewherubin/quarterdeck/releases" target="_blank" rel="noopener">All releases</a>
         </div>
       </div>
       <p class="meta">Requires OpenCode CLI installed for execution backend. Node runtime is bundled with the desktop app.</p>
     </section>
 
     <footer>
-      <div>© 2026 Helm</div>
-      <div><a href="https://github.com/andrewherubin/opencode-agent-platform">GitHub</a> · <a href="https://github.com/andrewherubin/opencode-agent-platform/releases/latest">Latest release</a></div>
+      <div>© 2026 Quarterdeck</div>
+      <div><a href="https://github.com/andrewherubin/quarterdeck">GitHub</a> · <a href="https://github.com/andrewherubin/quarterdeck/releases/latest">Latest release</a></div>
     </footer>
   </div>
   <script>
     (async function () {
       try {
-        const res = await fetch('https://api.github.com/repos/andrewherubin/opencode-agent-platform/releases/latest', { headers: { 'Accept': 'application/vnd.github+json' }});
+        const res = await fetch('https://api.github.com/repos/andrewherubin/quarterdeck/releases/latest', { headers: { 'Accept': 'application/vnd.github+json' }});
         if (!res.ok) return;
         const rel = await res.json();
         const asset = (rel.assets || []).find(a => /\.exe$/i.test(a.name) && !/blockmap/i.test(a.name));

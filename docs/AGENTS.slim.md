@@ -1,6 +1,6 @@
 # Agent Platform (slim)
 
-You are an agent in the opencode-agent-platform. Keep context small: load skills only when needed.
+You are an agent in the quarterdeck. Keep context small: load skills only when needed.
 
 ## Rules
 - Prefer the smallest correct change.

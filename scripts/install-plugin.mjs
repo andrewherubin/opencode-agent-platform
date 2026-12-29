@@ -9,6 +9,6 @@ if (!existsSync(built)) {
 }
 const pluginDir = process.env.OPENCODE_PLUGIN_DIR || path.join(os.homedir(), ".config", "opencode", "plugins");
 mkdirSync(pluginDir, { recursive: true });
-const target = path.join(pluginDir, "agent-platform.js");
+const target = path.join(pluginDir, "quarterdeck.js");
 copyFileSync(built, target);
-console.log(`Installed agent-platform plugin to ${target}`);
+console.log(`Installed quarterdeck plugin to ${target}`);

@@ -48,6 +48,28 @@ const shortId = (id?: string | null) => id ? id.slice(0, 8) : "—";
 const pillClass = (v?: string | null) => `pill ${(v || "").toLowerCase()}`;
 function parseResult(raw?: string | null): any { if (!raw) return null; try { return JSON.parse(raw); } catch { return raw; } }
 
+function renderResult(raw?: string | null): string {
+  const r = parseResult(raw);
+  if (r == null) return "No result yet.";
+  if (typeof r === "string") return r;
+  if (typeof r === "object" && ("stdout" in r || "timedOut" in r)) {
+    const out = String((r as any).stdout ?? "");
+    const texts: string[] = [];
+    for (const line of out.split(/\r?\n/)) {
+      const t = line.trim(); if (!t) continue;
+      try {
+        const ev = JSON.parse(t);
+        if (ev?.type === "text" && typeof ev?.part?.text === "string") texts.push(ev.part.text);
+      } catch { /* ignore */ }
+    }
+    const head = (r as any).timedOut ? "⏱ Timed out before completion.\n\n" : (r as any).code && (r as any).code !== 0 ? `Exit code ${(r as any).code}\n\n` : "";
+    if (texts.length > 0) return head + texts.join("\n\n");
+    if ((r as any).stderr) return head + String((r as any).stderr).slice(0, 2000);
+    return head + out.slice(-2000);
+  }
+  return JSON.stringify(r, null, 2);
+}
+
 const NAV: Array<{ id: Page; label: string; icon: string; sub: string }> = [
   { id: "run", label: "Run", icon: "▶", sub: "Spin up an agent for a project" },
   { id: "projects", label: "Projects", icon: "◫", sub: "Manage projects and onboarding" },
@@ -69,7 +91,7 @@ export function App() {
   const [timeseries, setTimeseries] = useState<DayPoint[]>([]);
   const [loading, setLoading] = useState(false);
 
-  const [selectedProjectPath, setSelectedProjectPath] = useState(() => localStorage.getItem("helm.projectPath") || "");
+  const [selectedProjectPath, setSelectedProjectPath] = useState(() => localStorage.getItem("quarterdeck.projectPath") || "");
   const [prompt, setPrompt] = useState("");
   const [agent, setAgent] = useState("orchestrator");
   const [model, setModel] = useState("");
@@ -100,7 +122,7 @@ export function App() {
   }, []);
 
   useEffect(() => { refresh(); const id = setInterval(refresh, 5000); return () => clearInterval(id); }, [refresh]);
-  useEffect(() => { localStorage.setItem("helm.projectPath", selectedProjectPath); }, [selectedProjectPath]);
+  useEffect(() => { localStorage.setItem("quarterdeck.projectPath", selectedProjectPath); }, [selectedProjectPath]);
   useEffect(() => { if (!selectedProjectPath && projects.length > 0) setSelectedProjectPath(projects[0].path); }, [projects, selectedProjectPath]);
   useEffect(() => {
     if (!selectedTaskId) { setTaskDetail(null); setTaskTree([]); return; }
@@ -141,7 +163,7 @@ export function App() {
   return (
     <div className="app">
       <aside className="sidebar">
-        <div className="brand"><div className="brandMark">Helm</div><div className="brandSub">Local agent command center</div></div>
+        <div className="brand"><div className="brandRow"><img src="/icon.png" alt="Quarterdeck" className="brandLogo" /><div className="brandMark">Quarterdeck</div></div><div className="brandSub">Local agent command center</div></div>
         <nav className="nav">
           {NAV.map(item => (
             <button key={item.id} className={`navItem ${page === item.id ? "active" : ""}`} onClick={() => setPage(item.id)}>
@@ -183,7 +205,7 @@ function RunPage(props: any) {
   return (
     <div className="grid two">
       <div className="card">
-        <div className="cardHeader"><div><h2 className="cardTitle">Spin up an agent</h2><p className="cardSub">Pick a project, define the goal, and let Helm route and run it.</p></div></div>
+        <div className="cardHeader"><div><h2 className="cardTitle">Spin up an agent</h2><p className="cardSub">Pick a project, define the goal, and let Quarterdeck route and run it.</p></div></div>
         <form onSubmit={onRun} className="formGrid">
           <div><label>Project</label><select value={selectedProjectPath} onChange={e=>setSelectedProjectPath(e.target.value)}><option value="">Select a project...</option>{projects.map((p:Project)=><option key={p.id} value={p.path}>{p.name} — {p.path}</option>)}</select></div>
           <div><label>Agent</label><select value={agent} onChange={e=>setAgent(e.target.value)}><option value="orchestrator">orchestrator (plans & delegates)</option><option value="coder">coder (implements)</option><option value="quick">quick (fast/small)</option></select></div>
@@ -235,7 +257,7 @@ function ProjectsPage({projects, refresh, onSelect}: {projects: Project[]; refre
     if (!detailId) return; setBusy(true);
     try { const r = await postJson<{task?: Task; applied?: string[]}>(`/api/projects/${detailId}/onboard`, { mode }); if (mode === "local") { setMsg({kind:"ok", text:`Applied locally: ${(r.applied||[]).join(", ") || "nothing to add"}`}); } else { setMsg({kind:"ok", text:`Onboarding agent started (task ${shortId(r.task?.id)})`}); } await refresh(); await loadDetail(detailId); } catch (err) { setMsg({kind:"error", text:String(err)}); } finally { setBusy(false); }
   }
-  async function remove(id: string) { if (!confirm("Remove this project from Helm? (Files are not deleted)")) return; try { await delJson(`/api/projects/${id}`); setDetailId(""); setMsg({kind:"ok", text:"Project removed"}); await refresh(); } catch (err) { setMsg({kind:"error", text:String(err)}); } }
+  async function remove(id: string) { if (!confirm("Remove this project from Quarterdeck? (Files are not deleted)")) return; try { await delJson(`/api/projects/${id}`); setDetailId(""); setMsg({kind:"ok", text:"Project removed"}); await refresh(); } catch (err) { setMsg({kind:"error", text:String(err)}); } }
 
   // wizard actions
   async function wizardStep2() {
@@ -255,7 +277,7 @@ function ProjectsPage({projects, refresh, onSelect}: {projects: Project[]; refre
   return (
     <div className="grid" style={{gap:16}}>
       <div className="grid cards">
-        <div className="card"><div className="statLabel">Projects</div><div className="statValue">{projects.length}</div><div className="statMeta">Registered in Helm</div></div>
+        <div className="card"><div className="statLabel">Projects</div><div className="statValue">{projects.length}</div><div className="statMeta">Registered in Quarterdeck</div></div>
         <div className="card"><div className="statLabel">Active tasks</div><div className="statValue">{projects.reduce((a,p)=>a+(p.stats?.active||0),0)}</div><div className="statMeta">Queued/running now</div></div>
         <div className="card"><div className="statLabel">Completed</div><div className="statValue">{projects.reduce((a,p)=>a+(p.stats?.completed||0),0)}</div><div className="statMeta">Across all projects</div></div>
         <div className="card"><div className="statLabel">Failures</div><div className="statValue">{projects.reduce((a,p)=>a+(p.stats?.failed||0),0)}</div><div className="statMeta">Needs attention</div></div>
@@ -380,6 +402,23 @@ function TaskTree({tasks, depth, selectedTaskId, onSelect}: {tasks: Task[]; dept
 
 function AgentsPage({tasks, selectedTaskId, setSelectedTaskId, taskDetail, taskTree}: any) {
   const roots = tasks.filter((t:Task) => !t.parent_task_id || !tasks.some((x:Task)=>x.id===t.parent_task_id));
+  const [events, setEvents] = useState<any[]>([]);
+  useEffect(() => {
+    if (!selectedTaskId) { setEvents([]); return; }
+    let cancelled = false;
+    const load = async () => {
+      try {
+        const r = await getJson<{items: any[]}>(`/api/tasks/${selectedTaskId}/events?limit=300`);
+        if (!cancelled) setEvents(r.items || []);
+      } catch { /* ignore */ }
+    };
+    load();
+    const id = setInterval(load, 2000);
+    return () => { cancelled = true; clearInterval(id); };
+  }, [selectedTaskId]);
+  const progress = events.filter(e => e.type === "task.progress").map(e => { try { return { ts: e.created_at, ...JSON.parse(e.data || "{}") }; } catch { return { ts: e.created_at, kind: "event" }; } });
+  const life = events.filter(e => e.type !== "task.progress");
+  const isActive = taskDetail && (taskDetail.status === "running" || taskDetail.status === "queued");
   return (
     <div className="grid two">
       <div className="card">
@@ -393,8 +432,31 @@ function AgentsPage({tasks, selectedTaskId, setSelectedTaskId, taskDetail, taskT
         {taskDetail && (
           <div className="list">
             <div className="listItem"><div className="listTop"><div className="listTitle">{taskDetail.title || taskDetail.goal}</div><span className={pillClass(taskDetail.status)}>{taskDetail.status}</span></div><div className="listMeta">Agent: {taskDetail.agent || "—"} · Created: {fmtTime(taskDetail.created_at)} · Updated: {fmtTime(taskDetail.updated_at)}</div><div className="listMeta mono">ID: {taskDetail.id}</div></div>
+            <div>
+              <div className="statLabel" style={{marginBottom:8}}>Live activity {isActive && <span className="pill running" style={{marginLeft:8}}>working…</span>}</div>
+              {isActive && <div className="listMeta" style={{marginBottom:8}}>Elapsed: {fmtDuration(Date.now() - (taskDetail.started_at || taskDetail.created_at || Date.now()))}. The agent is running in the background; output streams below.</div>}
+              <div className="list">
+                {progress.length === 0 && <div className="muted">{isActive ? "Waiting for first event from the agent…" : "No progress events."}</div>}
+                {progress.slice(-40).map((p:any, i:number)=>(
+                  <div key={i} className="listItem">
+                    <div className="listTop">
+                      <div className="listTitle">
+                        {p.kind === "tool_use" ? `tool: ${p.tool}` : p.kind === "step_start" ? "step started" : p.kind === "step_finish" ? "step finished" : p.kind === "retry" ? "retrying" : p.kind === "error" ? "error" : p.kind}
+                      </div>
+                      <span className="muted small">{new Date(p.ts).toLocaleTimeString()}</span>
+                    </div>
+                    {p.text && <div className="listMeta" style={{whiteSpace:"pre-wrap"}}>{String(p.text).slice(0, 1200)}</div>}
+                    {p.kind === "tool_use" && p.input && <div className="listMeta mono">{String(p.input).slice(0, 400)}</div>}
+                    {p.kind === "tool_use" && p.status && <div className="listMeta">{p.status}</div>}
+                    {p.kind === "error" && p.message && <div className="listMeta" style={{color:"#ffb8b8"}}>{p.message}</div>}
+                    {p.kind === "step_finish" && p.tokens && <div className="listMeta">tokens: {fmtNum(p.tokens.input)} in / {fmtNum(p.tokens.output)} out{p.cost !== undefined ? ` · $${Number(p.cost).toFixed(4)}` : ""}</div>}
+                  </div>
+                ))}
+              </div>
+            </div>
+            {life.length > 0 && <div><div className="statLabel" style={{marginBottom:8}}>Lifecycle</div><div className="list">{life.map((e:any)=>(<div key={e.id} className="listItem"><div className="listTop"><div className="listTitle">{e.type}</div><span className="muted small">{new Date(e.created_at).toLocaleTimeString()}</span></div></div>))}</div></div>}
             <div><div className="statLabel" style={{marginBottom:8}}>Subtasks</div><div className="list">{taskTree.length <= 1 && <div className="muted">No subtasks.</div>}{taskTree.filter((t:Task)=>t.id !== taskDetail.id).map((t:Task)=>(<div key={t.id} className="listItem"><div className="listTop"><div className="listTitle">{t.title || t.goal}</div><span className={pillClass(t.status)}>{t.status}</span></div><div className="listMeta">{t.agent || "agent"} · {shortId(t.id)}</div></div>))}</div></div>
-            <div><div className="statLabel" style={{marginBottom:8}}>Result</div><div className="listItem"><pre>{typeof parseResult(taskDetail.result) === "string" ? String(parseResult(taskDetail.result)) : (JSON.stringify(parseResult(taskDetail.result), null, 2) || "No result yet.")}</pre></div></div>
+            <div><div className="statLabel" style={{marginBottom:8}}>Result</div><div className="listItem"><pre>{renderResult(taskDetail.result)}</pre></div></div>
           </div>
         )}
       </div>
@@ -491,7 +553,7 @@ function MetricsPage({usage, metrics, timeseries}: any) {
 
       <div className="grid twoEven">
         <div className="card">
-          <div className="cardHeader"><div><h2 className="cardTitle">Recent routing decisions</h2><p className="cardSub">Why Helm chose a model.</p></div></div>
+          <div className="cardHeader"><div><h2 className="cardTitle">Recent routing decisions</h2><p className="cardSub">Why Quarterdeck chose a model.</p></div></div>
           <div className="list">
             {recent.length===0 && <div className="empty">No decisions yet.</div>}
             {recent.slice(0,12).map((d:Decision)=>(<div className="listItem" key={d.id}><div className="listTop"><div className="listTitle mono">{d.chosen_provider}/{d.chosen_model}</div><span className={pillClass(d.chosen_tier)}>{d.chosen_tier}</span></div><div className="listMeta">{d.reason || "—"} · {d.request_kind || "request"} · {fmtNum(d.estimated_input_tokens)} tok · {fmtTime(d.created_at)}</div></div>))}
@@ -539,7 +601,7 @@ function SettingsPage({health, healthErr}: any) {
     <div className="grid" style={{gap:16}}>
       <div className="grid twoEven">
         <div className="card">
-          <div className="cardHeader"><div><h2 className="cardTitle">Routing & local model</h2><p className="cardSub">Applies to Helm routing. Restart/plugin reload may be needed for some values.</p></div></div>
+          <div className="cardHeader"><div><h2 className="cardTitle">Routing & local model</h2><p className="cardSub">Applies to Quarterdeck routing. Restart/plugin reload may be needed for some values.</p></div></div>
           <form onSubmit={save} className="formGrid">
             <div><label>Allow paid models</label><select value={settings.allowPaid ? "true" : "false"} onChange={e=>setSettings({...settings, allowPaid: e.target.value==="true"})}><option value="true">Yes (paid after local/free/subscription)</option><option value="false">No</option></select></div>
             <div><label>Local fallback enabled</label><select value={settings.localFallback ? "true":"false"} onChange={e=>setSettings({...settings, localFallback: e.target.value==="true"})}><option value="true">Yes</option><option value="false">No</option></select></div>

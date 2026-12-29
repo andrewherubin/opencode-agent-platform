@@ -1,5 +1,5 @@
-appId: com.andrewherubin.opencode-agent-platform
-productName: Helm
+appId: com.andrewherubin.quarterdeck
+productName: Quarterdeck
 directories:
   output: release
   buildResources: build
@@ -27,7 +27,7 @@ nsis:
   allowToChangeInstallationDirectory: false
   createDesktopShortcut: true
   createStartMenuShortcut: true
-  shortcutName: "Helm"
+  shortcutName: "Quarterdeck"
 extraResources:
   - from: "build/node/node.exe"
     to: "node/node.exe"

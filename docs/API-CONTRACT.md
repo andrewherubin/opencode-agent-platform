@@ -1,4 +1,4 @@
-# Helm API contract (v0.2)
+# Quarterdeck API contract (v0.2)
 
 Base: `http://127.0.0.1:4097`
 
@@ -24,7 +24,7 @@ Base: `http://127.0.0.1:4097`
 
 ## Update
 - `GET /api/update/check` → `{ currentVersion, latestVersion, updateAvailable, url, publishedAt, assets: [{ name, size, url }] }`
-  - Fetches GitHub releases (`HELM_REPO` env, default `andrewherubin/opencode-agent-platform`); never throws (returns `error` field on failure).
+  - Fetches GitHub releases (`HELM_REPO` env, default `andrewherubin/quarterdeck`); never throws (returns `error` field on failure).
 
 ## OpenCode-originated tasks
 - Tasks created by the OpenCode plugin include `policy.origin = "opencode"`. The daemon executor MUST NOT claim tasks whose `policy.origin === "opencode"`.

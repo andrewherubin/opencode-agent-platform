@@ -1,4 +1,4 @@
-/** Agent profiles for the agent-platform plugin. */
+/** Agent profiles for the quarterdeck plugin. */
 
 export interface AgentProfileDef {
   name: string;

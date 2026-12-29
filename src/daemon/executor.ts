@@ -23,6 +23,7 @@ export interface ExecutorOptions {
     agent?: string;
     model?: string;
     timeoutMs?: number;
+    onEvent?: (event: unknown, raw: string) => void;
   }) => Promise<{ code: number | null; stdout: string; stderr: string; timedOut: boolean }>;
 }
 
@@ -41,6 +42,7 @@ export class Executor {
     agent?: string;
     model?: string;
     timeoutMs?: number;
+    onEvent?: (event: unknown, raw: string) => void;
   }) => Promise<RunResult>;
   private running = 0;
   private stopped = false;
@@ -58,7 +60,7 @@ export class Executor {
     this.maxConcurrent = opts.maxConcurrent ?? opts.maxConcurrency ?? 2;
     this.pollMs =
       opts.pollMs ?? opts.pollIntervalMs ?? opts.pollInterval ?? opts.intervalMs ?? opts.interval ?? 500;
-    this.timeoutMs = opts.timeoutMs ?? opts.timeout ?? 300000;
+    this.timeoutMs = opts.timeoutMs ?? opts.timeout ?? Number(process.env.QUARTERDECK_TASK_TIMEOUT_MS ?? 1800000);
     this.model = opts.model;
     this.agent = opts.agent;
     this.runner = opts.runner ?? runOpencode;
@@ -119,6 +121,7 @@ export class Executor {
         agent: task.agent ?? this.agent,
         model: this.model,
         timeoutMs: this.timeoutMs,
+        onEvent: (event) => this.recordProgress(task.id, event),
       });
 
       const ok = !result.timedOut && (result.code === 0 || result.code === null);
@@ -169,6 +172,37 @@ export class Executor {
     return this.runTask(task, projectPath);
   }
 
+  private recordProgress(taskID: string, event: unknown): void {
+    try {
+      const e = (event && typeof event === "object" ? event : {}) as Record<string, any>;
+      const part = (e.part && typeof e.part === "object" ? e.part : {}) as Record<string, any>;
+      const type = typeof e.type === "string" ? e.type : "event";
+      if (type !== "text" && type !== "tool_use" && type !== "step_start" && type !== "step_finish" && type !== "retry" && type !== "error" && type !== "reasoning") return;
+      const data: Record<string, unknown> = { kind: type };
+      if (type === "text" && typeof part.text === "string") data.text = part.text.slice(0, 4000);
+      if (type === "reasoning" && typeof part.text === "string") data.text = part.text.slice(0, 2000);
+      if (type === "tool_use") {
+        data.tool = typeof part.tool === "string" ? part.tool : "tool";
+        const input = part.state?.input;
+        if (input !== undefined) {
+          try { data.input = JSON.stringify(input).slice(0, 1000); } catch { /* ignore */ }
+        }
+        data.status = part.state?.status;
+      }
+      if (type === "step_finish") {
+        data.reason = part.reason;
+        if (part.tokens) data.tokens = part.tokens;
+        if (typeof part.cost === "number") data.cost = part.cost;
+      }
+      if (type === "error") {
+        data.message = String(e.error?.message ?? e.message ?? part.message ?? "error").slice(0, 1000);
+      }
+      this.emitEvent("task.progress", taskID, data);
+    } catch {
+      // never break execution for a progress event
+    }
+  }
+
   private emitEvent(type: string, aggregateID: string, data: unknown): void {
     try {
       this.db
@@ -205,3 +239,19 @@ export function createExecutor(dbOrOptions?: DatabaseSync | ExecutorOptions, opt
 }
 
 export default Executor;
+
+/** Mark tasks left running by a previous daemon process as failed (interrupted). */
+export function recoverInterruptedTasks(db: DatabaseSync): number {
+  try {
+    const now = Date.now();
+    const info = db
+      .prepare(
+        "UPDATE tasks SET status = 'failed', result = ?, updated_at = ?, completed_at = COALESCE(completed_at, ?) WHERE status = 'running'",
+      )
+      .run(JSON.stringify({ reason: "interrupted: daemon restarted" }), now, now);
+    db.prepare("UPDATE sessions SET status = 'interrupted', ended_at = ?, updated_at = ? WHERE status = 'active'").run(now, now);
+    return Number((info as { changes?: number }).changes ?? 0);
+  } catch {
+    return 0;
+  }
+}

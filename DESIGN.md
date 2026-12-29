@@ -1,4 +1,4 @@
-# opencode-agent-platform - Design Document (Rev 2)
+# quarterdeck - Design Document (Rev 2)
 
 A self-hosted agent platform built on top of OpenCode V2: hand work off to agents that can
 spin up their own sub-agents, route every request (yours and theirs) across local -> free ->
@@ -9,7 +9,7 @@ This revision folds in the review answers:
 
 | Topic | Decision |
 |-------|----------|
-| Repo | New repo: `opencode-agent-platform` (separate from `opencode-smart-router`) |
+| Repo | New repo: `quarterdeck` (separate from `opencode-smart-router`) |
 | Persistence | SQLite (WAL) owned by a local daemon; plugin talks to it over loopback HTTP |
 | Local model | Configurable, always tier 0, single instance coordinated by a lease; when busy, **offload to the next tier instead of queueing** |
 | Git authority | Technical enforcement + contract: sub-agents are denied git-mutating tools; parent owns git; commits require explicit user sign-off |
@@ -51,7 +51,7 @@ This revision folds in the review answers:
 |                        OpenCode V2 (one or more processes)           |
 |                                                                      |
 |  +-----------------------------+      +----------------------------+ |
-|  |  agent-platform plugin       |      |  existing OpenCode         | |
+|  |  quarterdeck plugin       |      |  existing OpenCode         | |
 |  |  - request router hooks      |      |  providers / models /      | |
 |  |  - local model manager       |      |  inference / tools /       | |
 |  |  - usage + event capture     |      |  sessions / compaction     | |
@@ -108,7 +108,7 @@ loopback only (`127.0.0.1`), with a per-install bearer token stored in the platf
 | Component | Owns | Does not do |
 |-----------|------|-------------|
 | OpenCode | model inventory, provider calls, inference, tool execution, sessions, compaction | persistence, orchestration queue, dashboard |
-| `agent-platform plugin` | in-request routing, local model lifecycle, event capture, task execution bridge, platform tools, agent profiles | SQLite, scheduling across tasks, UI |
+| `quarterdeck plugin` | in-request routing, local model lifecycle, event capture, task execution bridge, platform tools, agent profiles | SQLite, scheduling across tasks, UI |
 | `agent-platformd` | SQLite, usage/cost rollups, limits polling, budgets/alerts, cooldown/issue state, local leases, task DAG + scheduler, notifications, dashboard hosting | inference, file edits |
 | `agentos` CLI | task handoff, usage queries, limits, task inspection, approvals, daemon control, opening UI | direct provider access |
 
@@ -504,8 +504,8 @@ OpenCode remains the inference gateway and inventory source. The platform adapte
 
 ## 8. Persistence (SQLite)
 
-Location: `%LOCALAPPDATA%\opencode-agent-platform\platform.db` on Windows (or
-`~/.local/share/opencode-agent-platform` elsewhere), override `AGENT_PLATFORM_HOME`. WAL mode,
+Location: `%LOCALAPPDATA%\quarterdeck\platform.db` on Windows (or
+`~/.local/share/quarterdeck` elsewhere), override `AGENT_PLATFORM_HOME`. WAL mode,
 foreign keys, busy timeout, versioned migrations.
 
 | Table | Purpose |
@@ -598,7 +598,7 @@ read commands for scripting.
 ## 11. Repo Layout (new repo)
 
 ```
-opencode-agent-platform/
+quarterdeck/
 ├── DESIGN.md
 ├── README.md
 ├── package.json                  # scripts: build, test, typecheck, install, daemon, cli
@@ -713,7 +713,7 @@ agent handoff and orchestration.
 
 ## 15. Open Items for Review
 
-1. Repo name `opencode-agent-platform` and private GitHub repo under `andrewherubin` OK?
+1. Repo name `quarterdeck` and private GitHub repo under `andrewherubin` OK?
 2. Default local model set to `nvidia/nemotron-3-nano-4b` (4B Q4_K_M, ~3.9 GB at 8K context,
    256K max context, tool-capable, reasoning toggle). Default context length 8192; users with more
    VRAM can raise it. OK? 

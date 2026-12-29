@@ -12,7 +12,7 @@ function fail(message: string, extra?: Json): never {
 }
 
 function usage(): string {
-  return `agentos - helm CLI
+  return `agentos - quarterdeck CLI
 
 Usage:
   agentos daemon status

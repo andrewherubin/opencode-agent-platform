@@ -75,6 +75,16 @@ export async function handleExtendedRoutes(
     return true;
   }
 
+  const taskEventsMatch = pathname.match(/^\/api\/tasks\/([^/]+)\/events$/);
+  if (taskEventsMatch && method === "GET") {
+    const limit = Number(url.searchParams.get("limit") ?? 300) || 300;
+    const items = db
+      .prepare("SELECT * FROM events WHERE aggregate_type = 'task' AND aggregate_id = ? ORDER BY created_at ASC LIMIT ?")
+      .all(decodeURIComponent(taskEventsMatch[1]), limit);
+    sendJson(res, 200, { items });
+    return true;
+  }
+
   const match = pathname.match(/^\/api\/projects\/([^/]+)(?:\/(scan|onboard))?$/);
   if (match) {
     const projectID = decodeURIComponent(match[1]);
@@ -129,7 +139,7 @@ export async function handleExtendedRoutes(
       const gitInfo = getGitInfo(project.path);
       const contextInfo = getContextInfo(project.path);
       const goal = [
-        "Onboard this project into Helm (structured context setup).",
+        "Onboard this project into Quarterdeck (structured context setup).",
         "",
         "Do the following, in order:",
         "1. Inspect the repository structure, build/test commands, and conventions.",

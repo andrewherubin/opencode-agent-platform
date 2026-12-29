@@ -29,9 +29,9 @@ function resolveNodeBin() {
 function platformHome() {
   if (process.env.AGENT_PLATFORM_HOME) return process.env.AGENT_PLATFORM_HOME;
   if (process.platform === "win32") {
-    return path.join(process.env.LOCALAPPDATA ?? path.join(app.getPath("home"), "AppData", "Local"), "opencode-agent-platform");
+    return path.join(process.env.LOCALAPPDATA ?? path.join(app.getPath("home"), "AppData", "Local"), "quarterdeck");
   }
-  return path.join(app.getPath("home"), ".local", "share", "opencode-agent-platform");
+  return path.join(app.getPath("home"), ".local", "share", "quarterdeck");
 }
 
 const PORT = Number(process.env.AGENT_PLATFORM_PORT ?? 4097);
@@ -137,7 +137,7 @@ async function ensureDaemon() {
 function showError(msg) {
   if (!mainWindow) return;
   const html = `<!doctype html><html><body style="font-family:system-ui;background:#0b1020;color:#e6e9f2;padding:40px">
-  <h2>Helm</h2>
+  <h2>Quarterdeck</h2>
   <p>The app could not start the local service.</p>
   <pre style="white-space:pre-wrap;background:#121a33;padding:16px;border-radius:8px">${String(msg).replace(/</g,"&lt;")}</pre>
   <p style="color:#9fb0d9">Make sure Node.js 22+ is installed, or reinstall the app.</p>
@@ -152,7 +152,7 @@ function createWindow() {
     height: 900,
     minWidth: 900,
     minHeight: 600,
-    title: "Helm",
+    title: "Quarterdeck",
     backgroundColor: "#0b1020",
     autoHideMenuBar: true,
     webPreferences: {
@@ -189,7 +189,7 @@ function createTray() {
     { type: "separator" },
     { label: "Quit", click: () => { quitting = true; app.quit(); } },
   ]);
-  tray.setToolTip("Helm");
+  tray.setToolTip("Quarterdeck");
   tray.setContextMenu(menu);
   tray.on("double-click", () => { mainWindow?.show(); mainWindow?.focus(); });
 }

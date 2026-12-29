@@ -1,6 +1,6 @@
 ---
 name: test-patterns
-description: How to run and extend tests in opencode-agent-platform.
+description: How to run and extend tests in quarterdeck.
 ---
 
 # Test Patterns

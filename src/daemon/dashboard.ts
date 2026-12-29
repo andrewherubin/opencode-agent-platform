@@ -3,7 +3,7 @@ export const DASHBOARD_HTML = `<!doctype html>
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>opencode-agent-platform</title>
+<title>quarterdeck</title>
 <style>
   :root { color-scheme: dark; }
   body { font-family: system-ui, sans-serif; margin: 0; background: #0b1020; color: #e6e9f2; }
@@ -18,7 +18,7 @@ export const DASHBOARD_HTML = `<!doctype html>
 </style>
 </head>
 <body>
-<header><h1>opencode-agent-platform dashboard</h1></header>
+<header><h1>quarterdeck dashboard</h1></header>
 <main>
   <div class="card"><h2>Health</h2><div id="health" class="status">loading...</div></div>
   <div class="card"><h2>Usage summary</h2><pre id="usage">loading...</pre></div>

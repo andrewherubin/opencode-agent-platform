@@ -22,7 +22,7 @@ function normalizeBaseURL(value: string): string {
 }
 
 function readTokenFromFile(): string | undefined {
-  const file = path.join(os.homedir(), ".opencode-agent-platform", "auth.json");
+  const file = path.join(os.homedir(), ".quarterdeck", "auth.json");
   if (!existsSync(file)) return undefined;
   try {
     const raw = JSON.parse(readFileSync(file, "utf8")) as { token?: unknown } | string;

@@ -27,12 +27,12 @@ export function compareVersions(a: string, b: string): number {
 }
 
 export async function checkForUpdate(currentVersion: string): Promise<UpdateInfo> {
-  const repo = process.env.HELM_REPO || "andrewherubin/opencode-agent-platform";
+  const repo = process.env.HELM_REPO || "andrewherubin/quarterdeck";
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 6000);
     const res = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
-      headers: { Accept: "application/vnd.github+json", "User-Agent": "helm-update-check" },
+      headers: { Accept: "application/vnd.github+json", "User-Agent": "quarterdeck-update-check" },
       signal: controller.signal,
     });
     clearTimeout(timer);

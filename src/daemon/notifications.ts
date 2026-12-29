@@ -15,7 +15,7 @@ $text = $xml.GetElementsByTagName("text")
 $text[0].AppendChild($xml.CreateTextNode(${JSON.stringify(payload.title)})) | Out-Null
 $text[1].AppendChild($xml.CreateTextNode(${JSON.stringify(payload.message)})) | Out-Null
 $toast = [Windows.UI.Notifications.ToastNotification]::new($xml)
-[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier("opencode-agent-platform").Show($toast)
+[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier("quarterdeck").Show($toast)
 `;
   await new Promise<void>((resolve) => {
     const child = spawn("powershell.exe", ["-NoProfile", "-Command", script], {

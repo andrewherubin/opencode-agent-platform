@@ -1,9 +1,9 @@
 {
-  "name": "opencode-agent-platform",
-  "version": "0.2.0",
+  "name": "quarterdeck",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
-  "description": "Helm — local agent command center: local-first routing, orchestration, usage tracking, and desktop control.",
+  "description": "Quarterdeck — local agent command center: local-first routing, orchestration, usage tracking, and desktop control.",
   "license": "MIT",
   "scripts": {
     "build": "node scripts/build.mjs",
@@ -26,6 +26,7 @@
     "electron": "^45.8.2",
     "electron-builder": "^26.18.0",
     "esbuild": "^0.25.0",
+    "sharp": "^0.35.6",
     "typescript": "^5.7.0",
     "vitest": "^3.2.0"
   },
@@ -34,5 +35,5 @@
   },
   "main": "app/main.mjs",
   "author": "Andrew Herubin",
-  "productName": "Helm"
+  "productName": "Quarterdeck"
 }

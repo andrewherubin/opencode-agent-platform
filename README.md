@@ -1,4 +1,4 @@
-# opencode-agent-platform
+# quarterdeck
 
 Self-hosted agent platform built on top of OpenCode V2.
 

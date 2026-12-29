@@ -114,3 +114,5 @@ pre { margin:0; white-space:pre-wrap; word-break:break-word; font-family: ui-mon
 .sectionSpace { margin-top: 16px; }
 .small { font-size: 12px; }
 .
+.brandRow { display:flex; align-items:center; gap:10px; }
+.brandLogo { width:30px; height:30px; border-radius:8px; }
