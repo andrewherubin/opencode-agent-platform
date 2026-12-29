@@ -22,7 +22,7 @@ Record shape (`LogRecord` in `src/core/logger.ts`):
   "data": { "taskID": "…", "sessionID": "…" },
   "err": { "name": "Error", "message": "boom", "stack": "…" },
   "pid": 12345,
-  "version": "0.3.0",
+  "version": "0.4.0",
   "source": "daemon"
 }
 ```
