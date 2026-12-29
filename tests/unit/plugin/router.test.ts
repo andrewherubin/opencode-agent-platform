@@ -688,6 +688,29 @@ describe("SmartRouter local fallback", () => {
     expect(pinned.host.switches.at(-1)).toMatchObject({ providerID: "openrouter", id: "anthropic/claude-sonnet-4.5" });
   });
 
+  it("auto-detects a configured local model when localModel is not pinned", async () => {
+    const auto = setup({ localModel: "", allowPaid: true, excludeProviders: [] });
+    auto.host.storage.set(STORAGE_KEY, allFreeAndSubCooling());
+    auto.host.addSession("s1", { providerID: "mockfree", id: "alpha" }, { agent: "build" });
+    await auto.router.init();
+    await sendPrompt(auto.router, auto.host, "s1", "m1", "hi");
+    expect(auto.host.localCalls).toEqual(["lmstudio/qwen/qwen3-1.7b"]);
+    expect(auto.host.switches.at(-1)).toMatchObject({ providerID: "lmstudio", id: "qwen/qwen3-1.7b" });
+    expect(auto.host.hasLog(/action=switch .*model=lmstudio\/qwen\/qwen3-1\.7b tier=local/)).toBe(true);
+  });
+
+  it("auto-detects local model by default when config omits localModel", async () => {
+    const cfg = resolveConfig({ storageKey: STORAGE_KEY, refreshMs: 0, excludeProviders: [], allowPaid: true }, {});
+    expect(cfg.localModel).toBe("");
+    const host = new FakeHost();
+    const router = new SmartRouter(cfg, host);
+    host.storage.set(STORAGE_KEY, allFreeAndSubCooling());
+    host.addSession("s1", { providerID: "mockfree", id: "alpha" }, { agent: "build" });
+    await router.init();
+    await sendPrompt(router, host, "s1", "m1", "hi");
+    expect(host.switches.at(-1)).toMatchObject({ providerID: "lmstudio", id: "qwen/qwen3-1.7b" });
+  });
+
   it("retries the next candidate when the local model cannot be started", async () => {
     const { host, router } = setup({ allowPaid: true, excludeProviders: [] });
     // The local model is the first pick, fails to start, and the router moves on to a paid model.

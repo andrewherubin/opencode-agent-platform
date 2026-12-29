@@ -189,6 +189,25 @@ export function cooldownProviderKey(providerID: string): string {
   return `provider:${providerID}`;
 }
 
+const LOCAL_PROVIDER_IDS = new Set([
+  "lmstudio",
+  "lm-studio",
+  "ollama",
+  "llamacpp",
+  "llama.cpp",
+  "llama-cpp",
+  "local",
+  "jan",
+  "koboldcpp",
+  "text-generation-webui",
+  "localai",
+  "gpt4all",
+]);
+
+export function isLocalProvider(providerID: string): boolean {
+  return LOCAL_PROVIDER_IDS.has(providerID.trim().toLowerCase());
+}
+
 export function candidateFromRef(ref: ModelRefLike): Candidate {
   const providerID = String(ref.providerID ?? "unknown");
   const id = String(ref.id ?? ref.modelID ?? "unknown");
@@ -197,7 +216,7 @@ export function candidateFromRef(ref: ModelRefLike): Candidate {
     providerID === "opencode" ||
     (providerID === "opencode-go" && /contributor|free/i.test(id)) ||
     (providerID === "openrouter" && (id.endsWith(":free") || id === "openrouter/free"));
-  const local = providerID === "lmstudio";
+  const local = isLocalProvider(providerID);
   const subscription = !free && !local && providerID === "opencode-go";
   const raw: RawModel = { providerID, id };
   return {
