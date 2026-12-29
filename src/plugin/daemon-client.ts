@@ -131,6 +131,7 @@ export class DaemonClient {
   }
 
   async autoStartDaemon(): Promise<boolean> {
+    if (process.env.AGENT_PLATFORM_DISABLED === "1" || process.env.AGENT_PLATFORM_DISABLED === "true") return false;
     if (await this.health()) return true;
     if (this.startPromise) return this.startPromise;
     this.startPromise = this.doAutoStart().finally(() => {

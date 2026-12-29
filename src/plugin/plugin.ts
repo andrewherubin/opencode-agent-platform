@@ -260,6 +260,11 @@ async function registerHook(
 export default Plugin.define({
   id: "agent-platform",
   async setup(ctx) {
+   // Allow tests/operators to fully disable daemon interaction so the plugin
+   // never auto-starts or talks to a real daemon (avoids polluting user data).
+   if (process.env.AGENT_PLATFORM_DISABLED === "1" || process.env.AGENT_PLATFORM_DISABLED === "true") {
+     return;
+   }
     const config = resolveConfig((ctx as any).options ?? {}, process.env);
     const forwarder = new LogForwarder({
       baseURL: process.env.AGENT_PLATFORM_URL,

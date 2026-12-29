@@ -121,6 +121,11 @@ describe.skipIf(!cli)("OpenCode end-to-end (built quarterdeck plugin in a real s
     // Point plugin at the test daemon so it doesn't auto-spawn its own.
     env.AGENT_PLATFORM_URL = daemonBaseURL;
     env.AGENT_PLATFORM_HOME = path.join(tempRoot, "platform-home");
+    // Fully isolate from the user's real daemon/global plugin during tests.
+    env.AGENT_PLATFORM_DISABLED = "1";
+    const pluginDir = path.join(tempRoot, "plugins");
+    fs.mkdirSync(pluginDir, { recursive: true });
+    env.OPENCODE_PLUGIN_DIR = pluginDir;
     env.NO_COLOR = "1";
     return env;
   }
