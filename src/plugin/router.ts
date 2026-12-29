@@ -26,7 +26,7 @@ import {
   type RawProvider,
   type RouterState,
 } from "../core/types.js";
-import { estimateRequestTokens } from "../core/estimate.js";
+import { estimateRequestTokens, fitsContext } from "../core/estimate.js";
 
 export interface PromptEventLike {
   sessionID: string;
@@ -67,6 +67,7 @@ export interface SessionSnapshot {
   parentID?: string;
   model?: { providerID?: string; id?: string; modelID?: string };
   tokensInput?: number;
+  pinnedModel?: string;
 }
 
 export interface ContextEventLike {
@@ -714,20 +715,42 @@ export class SmartRouter {
     if (estimated > analysis.estimatedTokens) analysis.estimatedTokens = estimated;
 
     const sessionID = event.sessionID ?? "context";
+    const snapshot = await this.host.getSession?.(sessionID);
     const session = this.ensureSession(sessionID, now, event.agent);
     session.analysis = analysis;
     session.lastSeenAt = now;
 
-    const result = await this.choose(session, analysis);
-    if (!result) {
-      const err = new Error("NO_ELIGIBLE_MODEL");
-      (err as { code?: string }).code = "NO_ELIGIBLE_MODEL";
-      throw err;
+    const pinned = snapshot?.pinnedModel ?? this.config.manualModel;
+    let chosen: Candidate | undefined;
+    if (pinned) {
+      const candidates = await this.refreshCandidates();
+      const candidate = candidates.find((c) => c.key === pinned || `${c.providerID}/${c.id}` === pinned);
+      const feasible =
+        !!candidate &&
+        this.isEligible(candidate) &&
+        !session.excluded.has(candidate.key) &&
+        !activeCooldown(this.state, candidate, now) &&
+        (analysis.requiredInputModalities.length === 0 ||
+          analysis.requiredInputModalities.every((m: string) => candidate.inputModalities.includes(m))) &&
+        fitsContext(candidate, analysis.estimatedTokens, analysis.outputReserve);
+      if (!feasible) {
+        const err = new Error("NO_ELIGIBLE_MODEL");
+        (err as { code?: string }).code = "NO_ELIGIBLE_MODEL";
+        throw err;
+      }
+      chosen = candidate;
+    } else {
+      const result = await this.choose(session, analysis);
+      if (!result) {
+        const err = new Error("NO_ELIGIBLE_MODEL");
+        (err as { code?: string }).code = "NO_ELIGIBLE_MODEL";
+        throw err;
+      }
+      chosen = result.chosen.candidate;
     }
-    const chosen = result.chosen.candidate;
     if (!this.config.dryRun) {
-      event.model = { providerID: chosen.providerID, id: chosen.id };
+      event.model = { providerID: chosen!.providerID, id: chosen!.id };
     }
-    return chosen;
+    return chosen!;
   }
 }

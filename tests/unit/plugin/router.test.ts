@@ -83,7 +83,7 @@ class FakeHost implements RouterHost {
 const STORAGE_KEY = "smart-router:test";
 
 function config(overrides: Record<string, unknown> = {}): RouterConfig {
-  return resolveConfig({ storageKey: STORAGE_KEY, refreshMs: 0, excludeProviders: ["lmstudio"], ...overrides }, {});
+  return resolveConfig({ storageKey: STORAGE_KEY, refreshMs: 0, excludeProviders: ["lmstudio"], localModel: "qwen/qwen3-1.7b", ...overrides }, {});
 }
 
 function setup(overrides: Record<string, unknown> = {}) {

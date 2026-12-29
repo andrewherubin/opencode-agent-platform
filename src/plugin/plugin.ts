@@ -154,11 +154,13 @@ function buildHost(args: {
           const providerID = asString(model?.providerID) ?? asString(rec.providerID);
           const id = asString(model?.id) ?? asString(model?.modelID) ?? asString(rec.modelID);
           const tokensIn = asNumber(rec.tokensInput) ?? asNumber(asRecord(rec.tokens)?.input);
+          const metadata = asRecord(rec.metadata);
           return {
             agent: asString(rec.agent) ?? asString(asRecord(rec.agent)?.name),
             parentID: asString(rec.parentID) ?? asString(rec.parentId),
             model: providerID && id ? { providerID, id } : undefined,
             tokensInput: tokensIn,
+            pinnedModel: asString(metadata?.pinnedModel) ?? asString(rec.pinnedModel),
           };
         }
       } catch {

@@ -26,9 +26,10 @@ export interface RouterConfig {
   includeProviders: string[];
   excludeProviders: string[];
   outputReserve: number;
+  manualModel?: string;
 }
 
-export const DEFAULT_LOCAL_MODEL = "qwen/qwen3-1.7b";
+export const DEFAULT_LOCAL_MODEL = "nvidia/nemotron-3-nano-4b";
 export const DEFAULT_STORAGE_KEY = "smart-router:state:v1";
 export const DEFAULT_LOCAL_URL = "http://127.0.0.1:1234/v1";
 
@@ -115,5 +116,6 @@ export function resolveConfig(
     includeProviders: listValue(firstDefined(opt("providers"), opt("includeProviders"), envRaw("SMART_ROUTER_PROVIDERS"))),
     excludeProviders: listValue(firstDefined(opt("excludeProviders"), envRaw("SMART_ROUTER_EXCLUDE_PROVIDERS"))),
     outputReserve: Math.round(numberValue(firstDefined(opt("outputReserve"), envRaw("SMART_ROUTER_OUTPUT_RESERVE")), 4096, 0, 1_000_000)),
+    manualModel: stringValue(firstDefined(opt("manualModel"), envRaw("SMART_ROUTER_MANUAL_MODEL")), "") || undefined,
   };
 }
