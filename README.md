@@ -5,6 +5,7 @@ Self-hosted agent platform built on top of OpenCode V2.
 - **Local-first routing**: local -> free -> subscription -> paid, based on the real request size
 - **Usage & cost tracking**: tokens, cached tokens, estimated/reported cost, per task/agent/model
 - **Limits & alerts**: OpenCode Go allowance, budgets, provider windows, desktop notifications
+- **Standalone-first**: prompting and orchestration go through the platform; OpenCode is used as an execution backend when needed
 - **Orchestration**: hand off work to agents that can spin up sub-agents (task DAG, sign-off)
 - **Dashboard**: `http://127.0.0.1:4097`
 
