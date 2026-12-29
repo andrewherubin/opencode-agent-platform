@@ -13,4 +13,4 @@ Thumbs.db
 release/
 *.exe
 
-build/
+build/node/
