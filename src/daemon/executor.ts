@@ -363,17 +363,53 @@ export default Executor;
 export function recoverInterruptedTasks(db: DatabaseSync): number {
   try {
     const now = Date.now();
-    // Collect session IDs of tasks about to be interrupted for logging.
+    // Collect task + session detail so the failure is explainable after restart.
     const runningTasks = db.prepare("SELECT id, title FROM tasks WHERE status = 'running'").all() as Array<{ id: string; title: string }>;
     const activeSessions = db.prepare("SELECT id, task_id FROM sessions WHERE status = 'active'").all() as Array<{ id: string; task_id: string | null }>;
-    const info = db
-      .prepare(
-        "UPDATE tasks SET status = 'failed', result = ?, updated_at = ?, completed_at = COALESCE(completed_at, ?) WHERE status = 'running'",
-      )
-      .run(JSON.stringify({ reason: "interrupted: daemon restarted" }), now, now);
-    const sessionInfo = db.prepare("UPDATE sessions SET status = 'interrupted', ended_at = ?, updated_at = ? WHERE status = 'active'").run(now, now);
-    const taskCount = Number((info as { changes?: number }).changes ?? 0);
-    const sessionCount = Number((sessionInfo as { changes?: number }).changes ?? 0);
+    const sessionsByTask = new Map<string, string[]>();
+    for (const s of activeSessions) {
+      if (!s.task_id) continue;
+      const list = sessionsByTask.get(s.task_id) ?? [];
+      list.push(s.id);
+      sessionsByTask.set(s.task_id, list);
+    }
+    const reason = "interrupted: daemon restarted";
+    const interruptedSessionIDs = new Set(activeSessions.map((s) => s.id));
+
+    let taskCount = 0;
+    let sessionCount = 0;
+    // Per-task updates so each result carries its own structured context (agent, start time, sessions).
+    for (const t of runningTasks) {
+      const row = db.prepare("SELECT agent, started_at FROM tasks WHERE id = ?").get(t.id) as
+        | { agent: string | null; started_at: number | null }
+        | undefined;
+      const result = {
+        reason,
+        detail: `Task was running when the daemon stopped (restart/update); output was not collected. Last progress is shown in live activity above.`,
+        recoveredAt: now,
+        agent: row?.agent ?? null,
+        startedAt: row?.started_at ?? null,
+        interruptedSessions: (sessionsByTask.get(t.id) ?? []).map((sid) => ({ sessionID: sid })),
+      };
+      db.prepare(
+        "UPDATE tasks SET status = 'failed', result = ?, updated_at = ?, completed_at = COALESCE(completed_at, ?) WHERE id = ?",
+      ).run(JSON.stringify(result), now, now, t.id);
+      // Persist a lifecycle event so /api/tasks/:id/events can explain the failure.
+      try {
+        db
+          .prepare("INSERT INTO events (id, type, aggregate_type, aggregate_id, data, created_at) VALUES (?, ?, 'task', ?, ?, ?)")
+          .run(randomUUID(), "task.failed", t.id, JSON.stringify({ reason, detail: result.detail }), now);
+      } catch {
+        // ignore event insert failures
+      }
+      taskCount++;
+    }
+    // Interrupt any leftover active sessions (e.g. orphaned ones without a running task row).
+    if (interruptedSessionIDs.size > 0) {
+      const stmt = db.prepare("UPDATE sessions SET status = 'interrupted', ended_at = ?, updated_at = ? WHERE id = ?");
+      for (const sid of interruptedSessionIDs) stmt.run(now, now, sid);
+    }
+    sessionCount = activeSessions.length;
     if (taskCount > 0 || sessionCount > 0) {
       // Log recovery details for debugging; use a simple console since this runs before log service in some callers.
       console.log(`[recovery] interrupted ${taskCount} task(s) and ${sessionCount} session(s)`);
