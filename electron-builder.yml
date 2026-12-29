@@ -1,5 +1,5 @@
 appId: com.andrewherubin.opencode-agent-platform
-productName: OpenCode Agent Platform
+productName: Helm
 directories:
   output: release
   buildResources: build
@@ -27,7 +27,7 @@ nsis:
   allowToChangeInstallationDirectory: false
   createDesktopShortcut: true
   createStartMenuShortcut: true
-  shortcutName: "OpenCode Agent Platform"
+  shortcutName: "Helm"
 extraResources:
   - from: "build/node/node.exe"
     to: "node/node.exe"

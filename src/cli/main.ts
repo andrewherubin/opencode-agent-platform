@@ -12,7 +12,7 @@ function fail(message: string, extra?: Json): never {
 }
 
 function usage(): string {
-  return `agentos - opencode-agent-platform CLI
+  return `agentos - helm CLI
 
 Usage:
   agentos daemon status

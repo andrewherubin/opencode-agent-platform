@@ -137,7 +137,7 @@ async function ensureDaemon() {
 function showError(msg) {
   if (!mainWindow) return;
   const html = `<!doctype html><html><body style="font-family:system-ui;background:#0b1020;color:#e6e9f2;padding:40px">
-  <h2>OpenCode Agent Platform</h2>
+  <h2>Helm</h2>
   <p>The app could not start the local service.</p>
   <pre style="white-space:pre-wrap;background:#121a33;padding:16px;border-radius:8px">${String(msg).replace(/</g,"&lt;")}</pre>
   <p style="color:#9fb0d9">Make sure Node.js 22+ is installed, or reinstall the app.</p>
@@ -152,7 +152,7 @@ function createWindow() {
     height: 900,
     minWidth: 900,
     minHeight: 600,
-    title: "OpenCode Agent Platform",
+    title: "Helm",
     backgroundColor: "#0b1020",
     autoHideMenuBar: true,
     webPreferences: {
@@ -189,7 +189,7 @@ function createTray() {
     { type: "separator" },
     { label: "Quit", click: () => { quitting = true; app.quit(); } },
   ]);
-  tray.setToolTip("OpenCode Agent Platform");
+  tray.setToolTip("Helm");
   tray.setContextMenu(menu);
   tray.on("double-click", () => { mainWindow?.show(); mainWindow?.focus(); });
 }

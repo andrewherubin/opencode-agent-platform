@@ -28,6 +28,7 @@ import {
   listBudgets,
 } from "./budget-service.js";
 import { DASHBOARD_HTML } from "./dashboard.js";
+import { overviewMetrics, listProjectsWithStats } from "./metrics-service.js";
 import {
   acquireLease,
   clearCooldown,
@@ -485,8 +486,20 @@ export async function handleRequest(
     }
 
     if (pathname === "/api/projects" && method === "GET") {
-      const rows = db.prepare("SELECT * FROM projects ORDER BY created_at DESC").all();
-      sendJson(res, 200, { items: rows });
+      const items = listProjectsWithStats(db);
+      sendJson(res, 200, { items });
+      return;
+    }
+
+    if (pathname === "/api/metrics/overview" && method === "GET") {
+      sendJson(res, 200, overviewMetrics(db));
+      return;
+    }
+
+    if (pathname === "/api/decisions" && method === "GET") {
+      const limit = asNumber(url.searchParams.get("limit") ?? undefined) ?? 100;
+      const items = db.prepare("SELECT * FROM decisions ORDER BY created_at DESC LIMIT ?").all(limit);
+      sendJson(res, 200, { items });
       return;
     }
 
@@ -557,6 +570,13 @@ export async function handleRequest(
         agent: asString(body.agent),
       });
       sendJson(res, 201, { task });
+      return;
+    }
+
+    if (pathname === "/api/calls" && method === "GET") {
+      const limit = asNumber(url.searchParams.get("limit") ?? undefined) ?? 100;
+      const items = db.prepare("SELECT * FROM model_calls ORDER BY started_at DESC LIMIT ?").all(limit);
+      sendJson(res, 200, { items });
       return;
     }
 

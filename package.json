@@ -3,7 +3,7 @@
   "version": "0.1.1",
   "private": true,
   "type": "module",
-  "description": "Self-hosted agent platform built on top of OpenCode V2: local-first routing, usage/cost tracking, limits, and multi-agent orchestration.",
+  "description": "Helm — local agent command center: local-first routing, orchestration, usage tracking, and desktop control.",
   "license": "MIT",
   "scripts": {
     "build": "node scripts/build.mjs",
@@ -33,5 +33,6 @@
     "effect": "^4.1.0"
   },
   "main": "app/main.mjs",
-  "author": "Andrew Herubin"
+  "author": "Andrew Herubin",
+  "productName": "Helm"
 }
