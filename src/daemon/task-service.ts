@@ -147,9 +147,24 @@ export function updateTaskStatus(
   return getTask(db, id);
 }
 
+export function parsePolicy(task: TaskRow): Record<string, unknown> {
+  try {
+    const value = JSON.parse(task.policy || "{}");
+    return value && typeof value === "object" ? (value as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Tasks created by the OpenCode plugin are tracked only, never executed by the daemon executor. */
+export function isClaimable(task: TaskRow): boolean {
+  return parsePolicy(task).origin !== "opencode";
+}
+
 export function claimTask(db: DatabaseSync, id: string): TaskRow | undefined {
   const task = getTask(db, id);
   if (!task || task.status !== "queued") return undefined;
+  if (!isClaimable(task)) return undefined;
   if (!dependenciesSatisfied(db, id)) return undefined;
   const now = Date.now();
   db.prepare(
@@ -185,7 +200,7 @@ export function dependenciesSatisfied(db: DatabaseSync, taskID: string): boolean
 
 export function readyTasks(db: DatabaseSync, projectPath?: string): TaskRow[] {
   const tasks = listTasks(db, { projectPath, status: "queued" });
-  return tasks.filter((t) => dependenciesSatisfied(db, t.id));
+  return tasks.filter((t) => isClaimable(t) && dependenciesSatisfied(db, t.id));
 }
 
 export function taskTree(db: DatabaseSync, rootID: string): TaskRow[] {

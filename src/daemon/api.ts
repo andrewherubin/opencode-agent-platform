@@ -28,6 +28,7 @@ import {
   listBudgets,
 } from "./budget-service.js";
 import { DASHBOARD_HTML } from "./dashboard.js";
+import { handleExtendedRoutes } from "./extended-routes.js";
 import { overviewMetrics, listProjectsWithStats } from "./metrics-service.js";
 import {
   acquireLease,
@@ -150,6 +151,8 @@ export async function handleRequest(
   const pathname = url.pathname;
 
   try {
+    if (await handleExtendedRoutes(req, res, db, { method, pathname, url, version: ctx?.version ?? "0.0.0" })) return;
+
     if ((pathname === "/" || pathname === "/index.html") && method === "GET") {
       res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
       res.end(DASHBOARD_HTML);

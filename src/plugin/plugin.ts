@@ -322,7 +322,12 @@ export default Plugin.define({
       (ctx as any).session?.hook?.("context", (event: any) => guard(() => router.onContext(event), log, "session.context")),
     );
     await registerHook(cleanups, log, "session.prompt", async () =>
-      (ctx as any).session?.hook?.("prompt", (event: any) => guard(() => router.onPrompt(event), log, "session.prompt")),
+      (ctx as any).session?.hook?.("prompt", (event: any) =>
+        guard(async () => {
+          await router.onPrompt(event);
+          await ensureOpencodeTask(event);
+        }, log, "session.prompt"),
+      ),
     );
     await registerHook(cleanups, log, "session.retry", async () =>
       (ctx as any).session?.hook?.("retry", (event: any) => guard(() => router.onRetry(event), log, "session.retry")),
@@ -335,6 +340,51 @@ export default Plugin.define({
     await registerHook(cleanups, log, "tool.execute.before", async () =>
       (ctx as any).tool?.hook?.("execute.before", (event: any) => guard(() => router.onSubagentTool(event), log, "tool.execute.before")),
     );
+
+    const projectPath = asString((ctx as any).location?.directory) ?? process.cwd();
+
+    // Track OpenCode-originated prompts as platform tasks (origin=opencode; never executed by daemon executor).
+    const opencodeSessions = new Map<string, { taskID: string; messageID?: string; child: boolean }>();
+    const ensureOpencodeTask = async (event: any): Promise<void> => {
+      try {
+        const sid = asString(event?.sessionID);
+        if (!sid) return;
+        const messageID = asString(event?.messageID);
+        const existing = opencodeSessions.get(sid);
+        if (existing && (!messageID || existing.messageID === messageID)) return;
+        const snapshot = await host.getSession?.(sid);
+        const isChild = Boolean(snapshot?.parentID);
+        const text = typeof event?.prompt?.text === "string" ? event.prompt.text : "";
+        if (!text.trim()) return;
+        const agent = snapshot?.agent ?? "orchestrator";
+        const parent = isChild && snapshot?.parentID ? opencodeSessions.get(snapshot.parentID) : undefined;
+        const res = await daemon.post<any>("/api/tasks", {
+          projectPath,
+          goal: text.slice(0, 8000),
+          title: text.slice(0, 80),
+          agent,
+          parentTaskID: parent?.taskID,
+          policy: { origin: "opencode", sessionID: sid },
+        });
+        const taskID = asString(res?.task?.id);
+        if (!taskID) return;
+        opencodeSessions.set(sid, { taskID, messageID, child: isChild });
+        await daemon.post(`/api/tasks/${taskID}/status`, { status: "running" });
+      } catch {
+        // never break prompting
+      }
+    };
+    const completeOpencodeTask = async (sessionID: string): Promise<void> => {
+      const entry = opencodeSessions.get(sessionID);
+      if (!entry) return;
+      opencodeSessions.delete(sessionID);
+      try {
+        await daemon.post(`/api/tasks/${entry.taskID}/status`, { status: "completed" });
+      } catch {
+        // ignore
+      }
+    };
+
 
     // Background event consumer
     let stopped = false;
@@ -385,7 +435,10 @@ export default Plugin.define({
               // Step boundary observed; no daemon endpoint needed beyond usage/call reports.
             } else if (type === "session.idle") {
               const sessionID = asString(data.sessionID) ?? asString(asRecord(data.session)?.id);
-              if (sessionID) await releaseTrackedLease(sessionID);
+              if (sessionID) {
+                await releaseTrackedLease(sessionID);
+                await completeOpencodeTask(sessionID);
+              }
             } else if (type === "session.created") {
               // no-op; router observes on prompt/context
             } else if (type.startsWith("session.execution.")) {
@@ -436,8 +489,6 @@ export default Plugin.define({
         // ignore
       }
     });
-
-    const projectPath = asString((ctx as any).location?.directory) ?? process.cwd();
 
     try {
       registerPlatformTools(ctx, { projectPath });

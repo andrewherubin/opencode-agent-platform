@@ -1,6 +1,6 @@
 {
   "name": "opencode-agent-platform",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "description": "Helm — local agent command center: local-first routing, orchestration, usage tracking, and desktop control.",

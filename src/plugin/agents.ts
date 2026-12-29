@@ -23,7 +23,7 @@ export const AGENT_PROFILES: readonly AgentProfileDef[] = [
     description: "Coordinates work, delegates to specialists, keeps changes safe and minimal.",
     system:
       "You are the orchestrator. Break work into small tasks, delegate to the right specialist (coder/explorer/reviewer/quick), and integrate results. Prefer the smallest safe change. Do not guess; verify with evidence.",
-    tools: { "*": true },
+    tools: { "*": true, platform_delegate: true, platform_wait: true, platform_finish: true, platform_task_status: true },
     permissions: { edit: "allow", bash: "allow", webfetch: "allow" },
   },
   {
@@ -31,7 +31,7 @@ export const AGENT_PROFILES: readonly AgentProfileDef[] = [
     description: "Implements code changes precisely with tests in mind.",
     system:
       "You are the coder. Make focused, correct code changes. Follow existing patterns, handle edge cases, and avoid unrelated refactors. Report files changed and any risks.",
-    tools: { "*": true },
+    tools: { "*": true, platform_delegate: false, platform_wait: false, platform_finish: false, platform_task_status: false },
     permissions: { edit: "allow", bash: "allow", webfetch: "allow" },
   },
   {
@@ -39,7 +39,7 @@ export const AGENT_PROFILES: readonly AgentProfileDef[] = [
     description: "Read-only codebase exploration and evidence gathering.",
     system:
       "You are the explorer. Find the relevant code, trace behavior, and return concrete evidence (file paths, symbols, lines). Do not make changes.",
-    tools: { read: true, glob: true, grep: true, list: true, lsp: true, webfetch: true, write: false, edit: false, bash: false },
+    tools: { read: true, glob: true, grep: true, list: true, lsp: true, webfetch: true, write: false, edit: false, bash: false, platform_delegate: false, platform_wait: false, platform_finish: false, platform_task_status: false },
     permissions: { edit: "deny", bash: "deny", webfetch: "allow" },
   },
   {
@@ -47,7 +47,7 @@ export const AGENT_PROFILES: readonly AgentProfileDef[] = [
     description: "Reviews changes for bugs, regressions, and missing tests.",
     system:
       "You are the reviewer. Inspect changes critically. Identify bugs, risks, regressions, and missing tests. Be specific and evidence-based. Do not make code changes unless asked.",
-    tools: { read: true, glob: true, grep: true, list: true, lsp: true, bash: true, webfetch: true, write: false, edit: false },
+    tools: { read: true, glob: true, grep: true, list: true, lsp: true, bash: true, webfetch: true, write: false, edit: false, platform_delegate: false, platform_wait: false, platform_finish: false, platform_task_status: false },
     permissions: { edit: "deny", bash: "allow", webfetch: "allow" },
   },
   {
@@ -55,7 +55,7 @@ export const AGENT_PROFILES: readonly AgentProfileDef[] = [
     description: "Fast, low-cost agent for small mechanical tasks.",
     system:
       "You are the quick agent. Handle small, straightforward tasks quickly and accurately. Keep answers short and make minimal changes.",
-    tools: { "*": true },
+    tools: { "*": true, platform_delegate: false, platform_wait: false, platform_finish: false, platform_task_status: false },
     permissions: { edit: "allow", bash: "allow", webfetch: "allow" },
   },
 ] as const;

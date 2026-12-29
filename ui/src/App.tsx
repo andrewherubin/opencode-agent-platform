@@ -2,13 +2,22 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 type Page = "run" | "projects" | "agents" | "metrics" | "alerts" | "settings";
 
-interface Project { id: string; name: string; path: string; stats?: { total?: number; active?: number; completed?: number; failed?: number } }
-interface Task { id?: string; title?: string; goal?: string; status?: string; agent?: string | null; project_id?: string; project_path?: string; parent_task_id?: string | null; root_task_id?: string | null; created_at?: number; updated_at?: number; completed_at?: number; result?: string | null }
+interface Project {
+  id: string; name: string; path: string; created_at?: number; updated_at?: number;
+  stats?: { total?: number; active?: number; completed?: number; failed?: number };
+  git?: GitInfo;
+}
+interface GitInfo { available?: boolean; branch?: string; remote?: string; dirty?: boolean; changedFiles?: number; lastCommit?: { hash?: string; message?: string; date?: string }; status?: string }
+interface ContextInfo { agentsMd?: boolean; skillsDir?: boolean; skills?: number; configFiles?: string[]; hasPackageJson?: boolean; hasTests?: boolean }
+interface ProjectDetail { project?: Project; stats?: Project["stats"]; git?: GitInfo; context?: ContextInfo; tasks?: Task[] }
+interface Task { id?: string; title?: string; goal?: string; status?: string; agent?: string | null; project_id?: string; project_path?: string; parent_task_id?: string | null; root_task_id?: string | null; created_at?: number; updated_at?: number; completed_at?: number; result?: string | null; policy?: string }
 interface AlertRow { id?: string; type?: string; severity?: string; title?: string; message?: string; created_at?: number; dismissed_at?: number | null }
 interface UsageSummary { calls?: number; inputTokens?: number; outputTokens?: number; reasoningTokens?: number; cacheReadTokens?: number; cacheWriteTokens?: number; reportedCost?: number; estimatedCost?: number; failures?: number }
 interface Health { status?: string; version?: string; pid?: number; startedAt?: number; home?: string }
-interface Decision { id?: string; session_id?: string; task_id?: string; request_kind?: string; origin?: string; chosen_provider?: string; chosen_model?: string; chosen_tier?: string; reason?: string; estimated_input_tokens?: number; context_window?: number; utilization?: number; created_at?: number }
-interface CallRow { id?: string; provider_id?: string; model_id?: string; tier?: string; agent?: string; status?: string; input_tokens?: number; output_tokens?: number; estimated_cost?: number; latency_ms?: number; started_at?: number; request_kind?: string }
+interface Decision { id?: string; chosen_provider?: string; chosen_model?: string; chosen_tier?: string; reason?: string; request_kind?: string; estimated_input_tokens?: number; created_at?: number }
+interface Settings { allowPaid?: boolean; localModel?: string; lmsContextLength?: number; outputReserve?: number; localFallback?: boolean; manualModel?: string; retentionDays?: number; warnThreshold?: number; criticalThreshold?: number }
+interface UpdateInfo { currentVersion?: string; latestVersion?: string; updateAvailable?: boolean; url?: string; assets?: Array<{ name: string; size: number; url: string }>; error?: string }
+interface DayPoint { day: string; calls: number; tokens: number; cost: number; failures: number }
 
 async function getJson<T>(path: string): Promise<T> {
   const r = await fetch(path, { headers: { Accept: "application/json" } });
@@ -17,41 +26,27 @@ async function getJson<T>(path: string): Promise<T> {
 }
 async function postJson<T>(path: string, body: unknown): Promise<T> {
   const r = await fetch(path, { method: "POST", headers: { "content-type": "application/json", Accept: "application/json" }, body: JSON.stringify(body) });
-  if (!r.ok) {
-    let msg = `${r.status} ${r.statusText}`;
-    try { const j = await r.json() as any; msg = j?.message || msg; } catch {}
-    throw new Error(msg);
-  }
+  if (!r.ok) { let msg = `${r.status} ${r.statusText}`; try { const j = await r.json() as any; msg = j?.message || msg; } catch {} throw new Error(msg); }
+  return (await r.json()) as T;
+}
+async function putJson<T>(path: string, body: unknown): Promise<T> {
+  const r = await fetch(path, { method: "PUT", headers: { "content-type": "application/json", Accept: "application/json" }, body: JSON.stringify(body) });
+  if (!r.ok) { let msg = `${r.status} ${r.statusText}`; try { const j = await r.json() as any; msg = j?.message || msg; } catch {} throw new Error(msg); }
+  return (await r.json()) as T;
+}
+async function delJson<T>(path: string): Promise<T> {
+  const r = await fetch(path, { method: "DELETE", headers: { Accept: "application/json" } });
+  if (!r.ok) throw new Error(`${r.status} ${r.statusText}`);
   return (await r.json()) as T;
 }
 
-function fmtTime(ts?: number | null) {
-  if (!ts) return "—";
-  return new Date(ts).toLocaleString();
-}
-function fmtNum(n?: number | null) {
-  if (n === undefined || n === null || Number.isNaN(n)) return "—";
-  return new Intl.NumberFormat().format(n);
-}
-function fmtMoney(n?: number | null) {
-  if (n === undefined || n === null || Number.isNaN(n)) return "—";
-  return `$${Number(n).toFixed(4)}`;
-}
-function fmtDuration(ms?: number | null) {
-  if (!ms || ms < 0) return "—";
-  if (ms < 1000) return `${Math.round(ms)}ms`;
-  const s = Math.round(ms / 1000);
-  if (s < 60) return `${s}s`;
-  const m = Math.floor(s / 60); const rs = s % 60;
-  if (m < 60) return `${m}m ${rs}s`;
-  const h = Math.floor(m / 60); return `${h}h ${m % 60}m`;
-}
-function shortId(id?: string | null) { return id ? id.slice(0, 8) : "—"; }
-function pillClass(v?: string | null) { return `pill ${(v || "").toLowerCase()}`; }
-function parseResult(raw?: string | null): any {
-  if (!raw) return null;
-  try { return JSON.parse(raw); } catch { return raw; }
-}
+const fmtTime = (ts?: number | null) => ts ? new Date(ts).toLocaleString() : "—";
+const fmtNum = (n?: number | null) => n === undefined || n === null || Number.isNaN(n) ? "—" : new Intl.NumberFormat().format(n);
+const fmtMoney = (n?: number | null) => n === undefined || n === null || Number.isNaN(n) ? "—" : `$${Number(n).toFixed(4)}`;
+function fmtDuration(ms?: number | null) { if (!ms || ms < 0) return "—"; if (ms < 1000) return `${Math.round(ms)}ms`; const s = Math.round(ms / 1000); if (s < 60) return `${s}s`; const m = Math.floor(s / 60); if (m < 60) return `${m}m ${s % 60}s`; return `${Math.floor(m / 60)}h ${m % 60}m`; }
+const shortId = (id?: string | null) => id ? id.slice(0, 8) : "—";
+const pillClass = (v?: string | null) => `pill ${(v || "").toLowerCase()}`;
+function parseResult(raw?: string | null): any { if (!raw) return null; try { return JSON.parse(raw); } catch { return raw; } }
 
 const NAV: Array<{ id: Page; label: string; icon: string; sub: string }> = [
   { id: "run", label: "Run", icon: "▶", sub: "Spin up an agent for a project" },
@@ -71,6 +66,7 @@ export function App() {
   const [alerts, setAlerts] = useState<AlertRow[]>([]);
   const [usage, setUsage] = useState<UsageSummary | null>(null);
   const [metrics, setMetrics] = useState<any>(null);
+  const [timeseries, setTimeseries] = useState<DayPoint[]>([]);
   const [loading, setLoading] = useState(false);
 
   const [selectedProjectPath, setSelectedProjectPath] = useState(() => localStorage.getItem("helm.projectPath") || "");
@@ -79,10 +75,6 @@ export function App() {
   const [model, setModel] = useState("");
   const [runBusy, setRunBusy] = useState(false);
   const [runMsg, setRunMsg] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
-
-  const [newProjectPath, setNewProjectPath] = useState("");
-  const [newProjectName, setNewProjectName] = useState("");
-  const [projectMsg, setProjectMsg] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
 
   const [selectedTaskId, setSelectedTaskId] = useState<string>("");
   const [taskDetail, setTaskDetail] = useState<Task | null>(null);
@@ -93,33 +85,23 @@ export function App() {
   const refresh = useCallback(async () => {
     setLoading(true);
     try {
-      const [h, p, t, a, u, m] = await Promise.all([
+      const [h, p, t, a, u, m, ts] = await Promise.all([
         getJson<Health>("/api/health").catch(e => { setHealthErr(String(e)); return null; }),
         getJson<{items: Project[]}>("/api/projects").catch(() => ({items: []})),
         getJson<{items: Task[]}>("/api/tasks").catch(() => ({items: []})),
         getJson<{items: AlertRow[]}>("/api/alerts").catch(() => ({items: []})),
         getJson<{summary: UsageSummary}>("/api/usage/summary").catch(() => ({summary: {}})),
         getJson<any>("/api/metrics/overview").catch(() => null),
+        getJson<{days: DayPoint[]}>("/api/metrics/timeseries?days=7").catch(() => ({days: []})),
       ]);
       if (h) { setHealth(h); setHealthErr(""); }
-      setProjects(p.items || []);
-      setTasks(t.items || []);
-      setAlerts(a.items || []);
-      setUsage(u.summary || null);
-      setMetrics(m);
-    } finally {
-      setLoading(false);
-    }
+      setProjects(p.items || []); setTasks(t.items || []); setAlerts(a.items || []); setUsage(u.summary || null); setMetrics(m); setTimeseries(ts.days || []);
+    } finally { setLoading(false); }
   }, []);
 
   useEffect(() => { refresh(); const id = setInterval(refresh, 5000); return () => clearInterval(id); }, [refresh]);
-
   useEffect(() => { localStorage.setItem("helm.projectPath", selectedProjectPath); }, [selectedProjectPath]);
-
-  useEffect(() => {
-    if (!selectedProjectPath && projects.length > 0) setSelectedProjectPath(projects[0].path);
-  }, [projects, selectedProjectPath]);
-
+  useEffect(() => { if (!selectedProjectPath && projects.length > 0) setSelectedProjectPath(projects[0].path); }, [projects, selectedProjectPath]);
   useEffect(() => {
     if (!selectedTaskId) { setTaskDetail(null); setTaskTree([]); return; }
     let cancelled = false;
@@ -130,50 +112,26 @@ export function App() {
           getJson<{items: Task[]}>(`/api/tasks/${selectedTaskId}/tree`).catch(() => ({items: []})),
         ]);
         if (!cancelled) { setTaskDetail(d.task); setTaskTree(tr.items || []); }
-      } catch {
-        if (!cancelled) { setTaskDetail(null); setTaskTree([]); }
-      }
+      } catch { if (!cancelled) { setTaskDetail(null); setTaskTree([]); } }
     })();
     return () => { cancelled = true; };
   }, [selectedTaskId, tasks]);
 
   async function onRun(e: React.FormEvent) {
-    e.preventDefault();
-    setRunMsg(null);
+    e.preventDefault(); setRunMsg(null);
     if (!selectedProjectPath) { setRunMsg({ kind: "error", text: "Select a project first." }); return; }
     if (!prompt.trim()) { setRunMsg({ kind: "error", text: "Enter a goal for the agent." }); return; }
     setRunBusy(true);
     try {
       const res = await postJson<{task: Task}>("/api/run", { projectPath: selectedProjectPath, prompt: prompt.trim(), agent, model: model.trim() || undefined });
       setRunMsg({ kind: "ok", text: `Agent started (task ${shortId(res.task?.id)}).` });
-      setPrompt("");
-      setSelectedTaskId(res.task?.id || "");
-      setPage("agents");
+      setPrompt(""); setSelectedTaskId(res.task?.id || ""); setPage("agents");
       await refresh();
-    } catch (err) {
-      setRunMsg({ kind: "error", text: String(err) });
-    } finally {
-      setRunBusy(false);
-    }
-  }
-
-  async function onAddProject(e: React.FormEvent) {
-    e.preventDefault();
-    setProjectMsg(null);
-    if (!newProjectPath.trim()) { setProjectMsg({ kind: "error", text: "Project path is required." }); return; }
-    try {
-      await postJson("/api/projects", { path: newProjectPath.trim(), name: newProjectName.trim() || undefined });
-      setProjectMsg({ kind: "ok", text: "Project added." });
-      setSelectedProjectPath(newProjectPath.trim());
-      setNewProjectPath(""); setNewProjectName("");
-      await refresh();
-    } catch (err) {
-      setProjectMsg({ kind: "error", text: String(err) });
-    }
+    } catch (err) { setRunMsg({ kind: "error", text: String(err) }); } finally { setRunBusy(false); }
   }
 
   const visibleTasks = useMemo(() => {
-    const list = selectedProjectPath ? tasks.filter(t => t.project_id === selectedProject?.id || t.project_path === selectedProjectPath) : tasks;
+    const list = selectedProjectPath ? tasks.filter(t => t.project_id === selectedProject?.id) : tasks;
     return [...list].sort((a,b) => (b.updated_at || b.created_at || 0) - (a.updated_at || a.created_at || 0));
   }, [tasks, selectedProjectPath, selectedProject]);
 
@@ -183,15 +141,11 @@ export function App() {
   return (
     <div className="app">
       <aside className="sidebar">
-        <div className="brand">
-          <div className="brandMark">Helm</div>
-          <div className="brandSub">Local agent command center</div>
-        </div>
+        <div className="brand"><div className="brandMark">Helm</div><div className="brandSub">Local agent command center</div></div>
         <nav className="nav">
           {NAV.map(item => (
             <button key={item.id} className={`navItem ${page === item.id ? "active" : ""}`} onClick={() => setPage(item.id)}>
-              <span className="navIcon">{item.icon}</span>
-              <span>{item.label}</span>
+              <span className="navIcon">{item.icon}</span><span>{item.label}</span>
             </button>
           ))}
         </nav>
@@ -203,10 +157,7 @@ export function App() {
 
       <main className="main">
         <div className="topbar">
-          <div>
-            <h1 className="pageTitle">{NAV.find(n=>n.id===page)?.label}</h1>
-            <p className="pageSub">{NAV.find(n=>n.id===page)?.sub}</p>
-          </div>
+          <div><h1 className="pageTitle">{NAV.find(n=>n.id===page)?.label}</h1><p className="pageSub">{NAV.find(n=>n.id===page)?.sub}</p></div>
           <div className="topActions">
             <select value={selectedProjectPath} onChange={e => setSelectedProjectPath(e.target.value)} style={{minWidth:260}}>
               <option value="">All projects</option>
@@ -216,10 +167,10 @@ export function App() {
           </div>
         </div>
 
-        {page === "run" && <RunPage projects={projects} selectedProjectPath={selectedProjectPath} setSelectedProjectPath={setSelectedProjectPath} agent={agent} setAgent={setAgent} model={model} setModel={setModel} prompt={prompt} setPrompt={setPrompt} onRun={onRun} runBusy={runBusy} runMsg={runMsg} tasks={visibleTasks.slice(0,8)} onSelectTask={(id)=>{setSelectedTaskId(id); setPage("agents");}} />}
-        {page === "projects" && <ProjectsPage projects={projects} newProjectPath={newProjectPath} setNewProjectPath={setNewProjectPath} newProjectName={newProjectName} setNewProjectName={setNewProjectName} onAddProject={onAddProject} projectMsg={projectMsg} onSelect={(p)=>{setSelectedProjectPath(p.path); setPage("run");}} />}
+        {page === "run" && <RunPage projects={projects} selectedProjectPath={selectedProjectPath} setSelectedProjectPath={setSelectedProjectPath} agent={agent} setAgent={setAgent} model={model} setModel={setModel} prompt={prompt} setPrompt={setPrompt} onRun={onRun} runBusy={runBusy} runMsg={runMsg} tasks={visibleTasks.slice(0,8)} onSelectTask={(id:string)=>{setSelectedTaskId(id); setPage("agents");}} />}
+        {page === "projects" && <ProjectsPage projects={projects} refresh={refresh} onSelect={(p:Project)=>{setSelectedProjectPath(p.path); setPage("run");}} />}
         {page === "agents" && <AgentsPage tasks={visibleTasks} selectedTaskId={selectedTaskId} setSelectedTaskId={setSelectedTaskId} taskDetail={taskDetail} taskTree={taskTree} />}
-        {page === "metrics" && <MetricsPage usage={usage} metrics={metrics} />}
+        {page === "metrics" && <MetricsPage usage={usage} metrics={metrics} timeseries={timeseries} />}
         {page === "alerts" && <AlertsPage alerts={alerts} />}
         {page === "settings" && <SettingsPage health={health} healthErr={healthErr} />}
       </main>
@@ -234,88 +185,105 @@ function RunPage(props: any) {
       <div className="card">
         <div className="cardHeader"><div><h2 className="cardTitle">Spin up an agent</h2><p className="cardSub">Pick a project, define the goal, and let Helm route and run it.</p></div></div>
         <form onSubmit={onRun} className="formGrid">
-          <div>
-            <label>Project</label>
-            <select value={selectedProjectPath} onChange={e=>setSelectedProjectPath(e.target.value)}>
-              <option value="">Select a project...</option>
-              {projects.map((p:Project)=><option key={p.id} value={p.path}>{p.name} — {p.path}</option>)}
-            </select>
-          </div>
-          <div>
-            <label>Agent</label>
-            <select value={agent} onChange={e=>setAgent(e.target.value)}>
-              <option value="orchestrator">orchestrator (plans & delegates)</option>
-              <option value="coder">coder (implements)</option>
-              <option value="quick">quick (fast/small)</option>
-            </select>
-          </div>
-          <div className="full">
-            <label>Goal</label>
-            <textarea value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder="Describe the outcome you want. Be specific about what should change, what done looks like, and any constraints." />
-          </div>
-          <div>
-            <label>Model override (optional)</label>
-            <input value={model} onChange={e=>setModel(e.target.value)} placeholder="provider/model (leave empty for auto routing)" />
-          </div>
-          <div style={{display:"flex", alignItems:"end"}}>
-            <button className="btn primary" disabled={runBusy} type="submit">{runBusy ? "Starting..." : "Run agent"}</button>
-          </div>
+          <div><label>Project</label><select value={selectedProjectPath} onChange={e=>setSelectedProjectPath(e.target.value)}><option value="">Select a project...</option>{projects.map((p:Project)=><option key={p.id} value={p.path}>{p.name} — {p.path}</option>)}</select></div>
+          <div><label>Agent</label><select value={agent} onChange={e=>setAgent(e.target.value)}><option value="orchestrator">orchestrator (plans & delegates)</option><option value="coder">coder (implements)</option><option value="quick">quick (fast/small)</option></select></div>
+          <div className="full"><label>Goal</label><textarea value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder="Describe the outcome you want. Be specific about what should change, what done looks like, and any constraints." /></div>
+          <div><label>Model override (optional)</label><input value={model} onChange={e=>setModel(e.target.value)} placeholder="provider/model (leave empty for auto routing)" /></div>
+          <div style={{display:"flex", alignItems:"end"}}><button className="btn primary" disabled={runBusy} type="submit">{runBusy ? "Starting..." : "Run agent"}</button></div>
         </form>
         {runMsg && <div className={`msg ${runMsg.kind}`}>{runMsg.text}</div>}
       </div>
-
       <div className="card">
         <div className="cardHeader"><div><h2 className="cardTitle">Recent runs</h2><p className="cardSub">Latest tasks for the selected project.</p></div></div>
         <div className="list">
           {tasks.length === 0 && <div className="empty">No runs yet.</div>}
-          {tasks.map((t:Task)=>(
-            <div className="listItem" key={t.id} onClick={()=>onSelectTask(t.id)} style={{cursor:"pointer"}}>
-              <div className="listTop">
-                <div className="listTitle">{t.title || t.goal || "Untitled task"}</div>
-                <span className={pillClass(t.status)}>{t.status || "unknown"}</span>
-              </div>
-              <div className="listMeta">{t.agent || "agent"} · {fmtTime(t.updated_at || t.created_at)} · {shortId(t.id)}</div>
-            </div>
-          ))}
+          {tasks.map((t:Task)=>(<div className="listItem" key={t.id} onClick={()=>onSelectTask(t.id)} style={{cursor:"pointer"}}><div className="listTop"><div className="listTitle">{t.title || t.goal || "Untitled task"}</div><span className={pillClass(t.status)}>{t.status || "unknown"}</span></div><div className="listMeta">{t.agent || "agent"} · {fmtTime(t.updated_at || t.created_at)} · {shortId(t.id)}</div></div>))}
         </div>
       </div>
     </div>
   );
 }
 
-function ProjectsPage({projects, newProjectPath, setNewProjectPath, newProjectName, setNewProjectName, onAddProject, projectMsg, onSelect}: any) {
+function ProjectsPage({projects, refresh, onSelect}: {projects: Project[]; refresh: ()=>Promise<void>; onSelect: (p:Project)=>void}) {
+  const [detailId, setDetailId] = useState<string>("");
+  const [detail, setDetail] = useState<ProjectDetail | null>(null);
+  const [msg, setMsg] = useState<{kind:"ok"|"error"; text:string}|null>(null);
+  const [busy, setBusy] = useState(false);
+
+  // add project form
+  const [newPath, setNewPath] = useState(""); const [newName, setNewName] = useState("");
+
+  // onboarding wizard
+  const [wizardOpen, setWizardOpen] = useState(false);
+  const [wizardStep, setWizardStep] = useState(1);
+  const [wizardPath, setWizardPath] = useState("");
+  const [wizardScan, setWizardScan] = useState<ProjectDetail | null>(null);
+  const [wizardMsg, setWizardMsg] = useState<{kind:"ok"|"error"; text:string}|null>(null);
+
+  const loadDetail = useCallback(async (id: string) => {
+    if (!id) { setDetail(null); return; }
+    try { const d = await getJson<ProjectDetail>(`/api/projects/${id}`); setDetail(d); } catch { setDetail(null); }
+  }, []);
+  useEffect(() => { loadDetail(detailId); }, [detailId, loadDetail]);
+
+  async function addProject(e: React.FormEvent) {
+    e.preventDefault(); setMsg(null); if (!newPath.trim()) { setMsg({kind:"error", text:"Path required"}); return; }
+    try { const r = await postJson<{project: Project}>("/api/projects", { path: newPath.trim(), name: newName.trim() || undefined }); setNewPath(""); setNewName(""); setMsg({kind:"ok", text:"Project added"}); await refresh(); setDetailId(r.project.id); } catch (err) { setMsg({kind:"error", text:String(err)}); }
+  }
+  async function scan() { if (!detailId) return; setBusy(true); try { const d = await postJson<ProjectDetail>(`/api/projects/${detailId}/scan`, {}); setDetail(d); setMsg({kind:"ok", text:"Scanned."}); } catch (err) { setMsg({kind:"error", text:String(err)}); } finally { setBusy(false); } }
+  async function onboard(mode: "agent"|"local") {
+    if (!detailId) return; setBusy(true);
+    try { const r = await postJson<{task?: Task; applied?: string[]}>(`/api/projects/${detailId}/onboard`, { mode }); if (mode === "local") { setMsg({kind:"ok", text:`Applied locally: ${(r.applied||[]).join(", ") || "nothing to add"}`}); } else { setMsg({kind:"ok", text:`Onboarding agent started (task ${shortId(r.task?.id)})`}); } await refresh(); await loadDetail(detailId); } catch (err) { setMsg({kind:"error", text:String(err)}); } finally { setBusy(false); }
+  }
+  async function remove(id: string) { if (!confirm("Remove this project from Helm? (Files are not deleted)")) return; try { await delJson(`/api/projects/${id}`); setDetailId(""); setMsg({kind:"ok", text:"Project removed"}); await refresh(); } catch (err) { setMsg({kind:"error", text:String(err)}); } }
+
+  // wizard actions
+  async function wizardStep2() {
+    setWizardMsg(null); if (!wizardPath.trim()) { setWizardMsg({kind:"error", text:"Enter a project path"}); return; }
+    try {
+      const r = await postJson<{project: Project}>("/api/projects", { path: wizardPath.trim() });
+      const d = await postJson<ProjectDetail>(`/api/projects/${r.project.id}/scan`, {});
+      setWizardScan(d); setWizardStep(2);
+      await refresh();
+    } catch (err) { setWizardMsg({kind:"error", text:String(err)}); }
+  }
+  async function wizardOnboard(mode: "agent"|"local") {
+    const id = wizardScan?.project?.id; if (!id) return;
+    try { const r = await postJson<{task?: Task; applied?: string[]}>(`/api/projects/${id}/onboard`, { mode }); setWizardMsg({kind:"ok", text: mode === "local" ? `Applied: ${(r.applied||[]).join(", ") || "already set up"}` : `Onboarding task started (${shortId(r.task?.id)})`}); setDetailId(id); await refresh(); await loadDetail(id); } catch (err) { setWizardMsg({kind:"error", text:String(err)}); }
+  }
+
   return (
     <div className="grid" style={{gap:16}}>
       <div className="grid cards">
         <div className="card"><div className="statLabel">Projects</div><div className="statValue">{projects.length}</div><div className="statMeta">Registered in Helm</div></div>
-        <div className="card"><div className="statLabel">Active tasks</div><div className="statValue">{projects.reduce((a:number,p:Project)=>a+(p.stats?.active||0),0)}</div><div className="statMeta">Queued/running now</div></div>
-        <div className="card"><div className="statLabel">Completed</div><div className="statValue">{projects.reduce((a:number,p:Project)=>a+(p.stats?.completed||0),0)}</div><div className="statMeta">Across all projects</div></div>
-        <div className="card"><div className="statLabel">Failures</div><div className="statValue">{projects.reduce((a:number,p:Project)=>a+(p.stats?.failed||0),0)}</div><div className="statMeta">Needs attention</div></div>
+        <div className="card"><div className="statLabel">Active tasks</div><div className="statValue">{projects.reduce((a,p)=>a+(p.stats?.active||0),0)}</div><div className="statMeta">Queued/running now</div></div>
+        <div className="card"><div className="statLabel">Completed</div><div className="statValue">{projects.reduce((a,p)=>a+(p.stats?.completed||0),0)}</div><div className="statMeta">Across all projects</div></div>
+        <div className="card"><div className="statLabel">Failures</div><div className="statValue">{projects.reduce((a,p)=>a+(p.stats?.failed||0),0)}</div><div className="statMeta">Needs attention</div></div>
       </div>
 
       <div className="grid twoEven">
         <div className="card">
-          <div className="cardHeader"><div><h2 className="cardTitle">Add a project</h2><p className="cardSub">Register an existing folder. You can onboard/context-normalize it next.</p></div></div>
-          <form onSubmit={onAddProject} className="formGrid">
-            <div className="full"><label>Project path</label><input value={newProjectPath} onChange={e=>setNewProjectPath(e.target.value)} placeholder="C:\\path\\to\\project" /></div>
-            <div><label>Name (optional)</label><input value={newProjectName} onChange={e=>setNewProjectName(e.target.value)} placeholder="My project" /></div>
+          <div className="cardHeader"><div><h2 className="cardTitle">Add a project</h2><p className="cardSub">Register an existing folder, or use the onboarding wizard.</p></div><button className="btn primary" onClick={()=>{setWizardOpen(true); setWizardStep(1); setWizardScan(null); setWizardMsg(null);}}>Onboarding wizard</button></div>
+          <form onSubmit={addProject} className="formGrid">
+            <div className="full"><label>Project path</label><input value={newPath} onChange={e=>setNewPath(e.target.value)} placeholder="C:\\path\\to\\project" /></div>
+            <div><label>Name (optional)</label><input value={newName} onChange={e=>setNewName(e.target.value)} placeholder="My project" /></div>
             <div style={{display:"flex",alignItems:"end"}}><button className="btn primary" type="submit">Add project</button></div>
           </form>
-          {projectMsg && <div className={`msg ${projectMsg.kind}`}>{projectMsg.text}</div>}
+          {msg && <div className={`msg ${msg.kind}`}>{msg.text}</div>}
         </div>
 
         <div className="card">
-          <div className="cardHeader"><div><h2 className="cardTitle">Registered projects</h2><p className="cardSub">Select a project to run agents against it.</p></div></div>
+          <div className="cardHeader"><div><h2 className="cardTitle">Registered projects</h2><p className="cardSub">Click a project to inspect and onboard it.</p></div></div>
           <div className="list">
             {projects.length === 0 && <div className="empty">No projects yet. Add one to get started.</div>}
-            {projects.map((p:Project)=>(
-              <div key={p.id} className="listItem">
+            {projects.map(p => (
+              <div key={p.id} className="listItem" style={{cursor:"pointer", borderColor: detailId===p.id ? "#4b6ab0" : undefined}} onClick={()=>setDetailId(p.id)}>
                 <div className="listTop">
-                  <div>
-                    <div className="listTitle">{p.name}</div>
-                    <div className="listMeta mono">{p.path}</div>
+                  <div><div className="listTitle">{p.name}</div><div className="listMeta mono">{p.path}</div></div>
+                  <div className="split">
+                    {p.git?.available ? <span className={`pill ${p.git.dirty ? "warn" : "ok"}`}>{p.git.branch}{p.git.dirty ? " *" : ""}</span> : <span className="pill">no git</span>}
+                    <button className="btn ghost" onClick={(e)=>{e.stopPropagation(); onSelect(p);}}>Run</button>
                   </div>
-                  <button className="btn ghost" onClick={()=>onSelect(p)}>Open</button>
                 </div>
                 <div className="split" style={{marginTop:10}}>
                   <span className="pill">{p.stats?.total || 0} tasks</span>
@@ -328,60 +296,105 @@ function ProjectsPage({projects, newProjectPath, setNewProjectPath, newProjectNa
           </div>
         </div>
       </div>
+
+      {wizardOpen && (
+        <div className="card">
+          <div className="cardHeader"><div><h2 className="cardTitle">Onboarding wizard — step {wizardStep} of 3</h2><p className="cardSub">{wizardStep===1 ? "Choose a project folder" : wizardStep===2 ? "Review scan results" : "Choose how to onboard"}</p></div><button className="btn ghost" onClick={()=>setWizardOpen(false)}>Close</button></div>
+          {wizardStep === 1 && (
+            <div className="formGrid">
+              <div className="full"><label>Project path</label><input value={wizardPath} onChange={e=>setWizardPath(e.target.value)} placeholder="C:\\path\\to\\project" /></div>
+              <div><button className="btn primary" onClick={wizardStep2}>Scan project</button></div>
+            </div>
+          )}
+          {wizardStep === 2 && wizardScan && (
+            <div className="list">
+              <div className="listItem"><div className="listTitle">{wizardScan.project?.name}</div><div className="listMeta mono">{wizardScan.project?.path}</div></div>
+              <div className="split">
+                <span className={`pill ${wizardScan.git?.available ? "ok" : "warn"}`}>git: {wizardScan.git?.available ? "yes" : "no"}</span>
+                <span className={`pill ${wizardScan.context?.agentsMd ? "ok" : "warn"}`}>AGENTS.md: {wizardScan.context?.agentsMd ? "yes" : "no"}</span>
+                <span className={`pill ${(wizardScan.context?.skills||0)>0 ? "ok" : "warn"}`}>skills: {wizardScan.context?.skills || 0}</span>
+                <span className={`pill ${wizardScan.context?.hasTests ? "ok" : "warn"}`}>tests: {wizardScan.context?.hasTests ? "yes" : "no"}</span>
+                <span className="pill">configs: {(wizardScan.context?.configFiles||[]).join(", ") || "none"}</span>
+              </div>
+              <div className="split"><button className="btn ghost" onClick={()=>setWizardStep(1)}>Back</button><button className="btn primary" onClick={()=>setWizardStep(3)}>Continue</button></div>
+            </div>
+          )}
+          {wizardStep === 3 && (
+            <div className="list">
+              <div className="listItem"><div className="listTitle">Option A — Run onboarding agent</div><div className="listMeta">The orchestrator inspects the repo, initializes git if needed, and writes a slim AGENTS.md + skills. Nothing else is changed.</div><button className="btn primary" style={{marginTop:10}} onClick={()=>wizardOnboard("agent")}>Run onboarding agent</button></div>
+              <div className="listItem"><div className="listTitle">Option B — Apply local template</div><div className="listMeta">Copies the slim AGENTS.md (if missing) and skills into .opencode/skills. Fast, no model calls.</div><button className="btn ghost" style={{marginTop:10}} onClick={()=>wizardOnboard("local")}>Apply template</button></div>
+            </div>
+          )}
+          {wizardMsg && <div className={`msg ${wizardMsg.kind}`}>{wizardMsg.text}</div>}
+        </div>
+      )}
+
+      {detail && (
+        <div className="card">
+          <div className="cardHeader">
+            <div><h2 className="cardTitle">{detail.project?.name}</h2><p className="cardSub mono">{detail.project?.path}</p></div>
+            <div className="split">
+              <button className="btn ghost" onClick={scan} disabled={busy}>Scan</button>
+              <button className="btn primary" onClick={()=>onboard("agent")} disabled={busy}>Onboard with agent</button>
+              <button className="btn ghost" onClick={()=>onboard("local")} disabled={busy}>Apply local template</button>
+              <button className="btn ghost" onClick={()=>detail.project?.id && remove(detail.project.id)}>Delete</button>
+            </div>
+          </div>
+          <div className="grid twoEven">
+            <div className="list">
+              <div className="listItem"><div className="statLabel">Git</div><div className="listMeta">{detail.git?.available ? <><span className={pillClass(detail.git.dirty ? "warn" : "completed")}>{detail.git.branch}{detail.git.dirty ? " (dirty)" : ""}</span> · {detail.git.changedFiles || 0} changes<div className="mono" style={{marginTop:6}}>{detail.git.remote || ""}</div><div style={{marginTop:6}}>{detail.git.lastCommit?.message || "no commits"} {detail.git.lastCommit?.hash ? `(${shortId(detail.git.lastCommit.hash)})` : ""}</div></> : <span className="pill warn">Not a git repository</span>}</div></div>
+              <div className="listItem"><div className="statLabel">Context</div><div className="split" style={{marginTop:8}}><span className={`pill ${detail.context?.agentsMd ? "ok" : "warn"}`}>AGENTS.md {detail.context?.agentsMd ? "present" : "missing"}</span><span className={`pill ${(detail.context?.skills||0)>0 ? "ok" : "warn"}`}>skills {detail.context?.skills || 0}</span><span className={`pill ${detail.context?.hasTests ? "ok" : "warn"}`}>tests {detail.context?.hasTests ? "yes" : "no"}</span></div><div className="listMeta">{detail.context?.configFiles?.join(", ") || "no config files"}</div></div>
+            </div>
+            <div>
+              <div className="statLabel" style={{marginBottom:8}}>Project tasks</div>
+              <div className="list">
+                {(detail.tasks || []).length === 0 && <div className="muted">No tasks for this project yet.</div>}
+                {(detail.tasks || []).slice(0,10).map((t: Task)=>(<div className="listItem" key={t.id}><div className="listTop"><div className="listTitle">{t.title || t.goal}</div><span className={pillClass(t.status)}>{t.status}</span></div><div className="listMeta">{t.agent || "agent"} · {fmtTime(t.updated_at || t.created_at)}</div></div>))}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function TaskTree({tasks, depth, selectedTaskId, onSelect}: {tasks: Task[]; depth: number; selectedTaskId: string; onSelect: (id:string)=>void}) {
+  return (
+    <div style={{marginLeft: depth === 0 ? 0 : 18, borderLeft: depth === 0 ? undefined : "1px solid #223055", paddingLeft: depth === 0 ? 0 : 10, display:"flex", flexDirection:"column", gap:8}}>
+      {tasks.map(t => {
+        const children = tasks.filter(x => x.parent_task_id === t.id && x.id !== t.id);
+        return (
+          <div key={t.id}>
+            <div className="listItem" onClick={()=>t.id && onSelect(t.id)} style={{cursor:"pointer", borderColor: selectedTaskId===t.id ? "#4b6ab0" : undefined}}>
+              <div className="listTop"><div className="listTitle">{t.title || t.goal || "Untitled"}</div><span className={pillClass(t.status)}>{t.status}</span></div>
+              <div className="listMeta">{t.agent || "agent"} · {shortId(t.id)} · {fmtTime(t.updated_at || t.created_at)}</div>
+            </div>
+            {children.length > 0 && <div style={{marginTop:8}}><TaskTree tasks={children} depth={depth+1} selectedTaskId={selectedTaskId} onSelect={onSelect} /></div>}
+          </div>
+        );
+      })}
     </div>
   );
 }
 
 function AgentsPage({tasks, selectedTaskId, setSelectedTaskId, taskDetail, taskTree}: any) {
-  const roots = tasks.filter((t:Task) => !t.parent_task_id);
+  const roots = tasks.filter((t:Task) => !t.parent_task_id || !tasks.some((x:Task)=>x.id===t.parent_task_id));
   return (
     <div className="grid two">
       <div className="card">
-        <div className="cardHeader"><div><h2 className="cardTitle">Agent runs</h2><p className="cardSub">Live task status (root tasks and subtasks).</p></div></div>
-        <div className="tableWrap">
-          <table>
-            <thead><tr><th>Status</th><th>Task</th><th>Agent</th><th>Updated</th></tr></thead>
-            <tbody>
-              {tasks.length === 0 && <tr><td colSpan={4} className="muted">No tasks.</td></tr>}
-              {tasks.map((t:Task)=>(
-                <tr key={t.id} onClick={()=>setSelectedTaskId(t.id)} style={{cursor:"pointer", background: selectedTaskId===t.id?"rgba(110,168,255,.08)":"transparent"}}>
-                  <td><span className={pillClass(t.status)}>{t.status}</span></td>
-                  <td><div>{t.title || t.goal || "Untitled"}</div><div className="muted mono">{shortId(t.id)}{t.parent_task_id ? " · subtask" : ""}</div></td>
-                  <td>{t.agent || "—"}</td>
-                  <td className="muted">{fmtTime(t.updated_at || t.created_at)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <div className="cardHeader"><div><h2 className="cardTitle">Agent tree</h2><p className="cardSub">Root tasks with their subagent work nested underneath.</p></div></div>
+        {tasks.length === 0 && <div className="empty">No tasks.</div>}
+        {tasks.length > 0 && <TaskTree tasks={roots} depth={0} selectedTaskId={selectedTaskId} onSelect={setSelectedTaskId} />}
       </div>
-
       <div className="card">
         <div className="cardHeader"><div><h2 className="cardTitle">Task detail</h2><p className="cardSub">Inspect a run and its subtasks.</p></div></div>
         {!taskDetail && <div className="empty">Select a task to inspect.</div>}
         {taskDetail && (
           <div className="list">
-            <div className="listItem">
-              <div className="listTop"><div className="listTitle">{taskDetail.title || taskDetail.goal}</div><span className={pillClass(taskDetail.status)}>{taskDetail.status}</span></div>
-              <div className="listMeta">Agent: {taskDetail.agent || "—"} · Created: {fmtTime(taskDetail.created_at)} · Updated: {fmtTime(taskDetail.updated_at)}</div>
-              <div className="listMeta mono">ID: {taskDetail.id}</div>
-            </div>
-            <div>
-              <div className="statLabel" style={{marginBottom:8}}>Task tree</div>
-              <div className="list">
-                {taskTree.length === 0 && <div className="muted">No tree data.</div>}
-                {taskTree.map((t:Task)=>(
-                  <div key={t.id} className="listItem" style={{marginLeft: t.parent_task_id ? 18 : 0}}>
-                    <div className="listTop"><div className="listTitle">{t.title || t.goal}</div><span className={pillClass(t.status)}>{t.status}</span></div>
-                    <div className="listMeta">{t.agent || "agent"} · {shortId(t.id)}</div>
-                  </div>
-                ))}
-              </div>
-            </div>
-            <div>
-              <div className="statLabel" style={{marginBottom:8}}>Result</div>
-              <div className="listItem"><pre>{typeof parseResult(taskDetail.result) === "string" ? String(parseResult(taskDetail.result)) : JSON.stringify(parseResult(taskDetail.result), null, 2) || "No result yet."}</pre></div>
-            </div>
+            <div className="listItem"><div className="listTop"><div className="listTitle">{taskDetail.title || taskDetail.goal}</div><span className={pillClass(taskDetail.status)}>{taskDetail.status}</span></div><div className="listMeta">Agent: {taskDetail.agent || "—"} · Created: {fmtTime(taskDetail.created_at)} · Updated: {fmtTime(taskDetail.updated_at)}</div><div className="listMeta mono">ID: {taskDetail.id}</div></div>
+            <div><div className="statLabel" style={{marginBottom:8}}>Subtasks</div><div className="list">{taskTree.length <= 1 && <div className="muted">No subtasks.</div>}{taskTree.filter((t:Task)=>t.id !== taskDetail.id).map((t:Task)=>(<div key={t.id} className="listItem"><div className="listTop"><div className="listTitle">{t.title || t.goal}</div><span className={pillClass(t.status)}>{t.status}</span></div><div className="listMeta">{t.agent || "agent"} · {shortId(t.id)}</div></div>))}</div></div>
+            <div><div className="statLabel" style={{marginBottom:8}}>Result</div><div className="listItem"><pre>{typeof parseResult(taskDetail.result) === "string" ? String(parseResult(taskDetail.result)) : (JSON.stringify(parseResult(taskDetail.result), null, 2) || "No result yet.")}</pre></div></div>
           </div>
         )}
       </div>
@@ -389,20 +402,57 @@ function AgentsPage({tasks, selectedTaskId, setSelectedTaskId, taskDetail, taskT
   );
 }
 
-function MetricsPage({usage, metrics}: any) {
+function LineChart({points, valueKey, label}: {points: DayPoint[]; valueKey: keyof DayPoint; label: string}) {
+  if (points.length === 0) return <div className="empty">No data yet.</div>;
+  const w = 520, h = 140, pad = 16;
+  const vals = points.map(p => Number(p[valueKey] || 0));
+  const max = Math.max(1, ...vals);
+  const step = points.length > 1 ? (w - pad*2) / (points.length - 1) : 0;
+  const coords = vals.map((v, i) => [pad + i*step, h - pad - (v/max)*(h - pad*2)] as const);
+  const path = coords.map(([x,y], i) => `${i===0?"M":"L"}${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
+  const area = `${path} L${(pad + (points.length-1)*step).toFixed(1)},${h-pad} L${pad},${h-pad} Z`;
+  return (
+    <div>
+      <div className="statLabel" style={{marginBottom:6}}>{label} <span className="muted">(max {fmtNum(max)})</span></div>
+      <svg viewBox={`0 0 ${w} ${h}`} width="100%" height="160" preserveAspectRatio="none">
+        <defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#6ea8ff" stopOpacity="0.45"/><stop offset="100%" stopColor="#6ea8ff" stopOpacity="0.02"/></linearGradient></defs>
+        <path d={area} fill="url(#g)" />
+        <path d={path} fill="none" stroke="#6ea8ff" strokeWidth="2" />
+        {coords.map(([x,y], i) => <circle key={i} cx={x} cy={y} r="2.5" fill="#9cc4ff" />)}
+      </svg>
+      <div className="split" style={{justifyContent:"space-between", marginTop:4}}>
+        <span className="muted small">{points[0]?.day}</span><span className="muted small">{points[points.length-1]?.day}</span>
+      </div>
+    </div>
+  );
+}
+
+function MetricsPage({usage, metrics, timeseries}: any) {
   const byTier = (metrics?.byTier || []) as any[];
   const byModel = (metrics?.byModel || []) as any[];
+  const byProject = (metrics?.byProject || []) as any[];
+  const failuresByKind = (metrics?.failuresByKind || []) as any[];
   const recent = (metrics?.recentDecisions || []) as Decision[];
   const hourly = (metrics?.hourly || []) as any[];
+  const latency = metrics?.latency || {};
   const maxCalls = Math.max(1, ...byTier.map((t:any)=>Number(t.calls||0)));
   const maxHour = Math.max(1, ...hourly.map((h:any)=>Number(h.calls||0)));
+  const maxProject = Math.max(1, ...byProject.map((p:any)=>Number(p.calls||0)));
   return (
     <div className="grid" style={{gap:16}}>
       <div className="grid cards">
-        <div className="card"><div className="statLabel">Total calls</div><div className="statValue">{fmtNum(usage?.calls)}</div><div className="statMeta">All model calls</div></div>
+        <div className="card"><div className="statLabel">Total calls</div><div className="statValue">{fmtNum(usage?.calls)}</div><div className="statMeta">Failures: {fmtNum(usage?.failures)}</div></div>
         <div className="card"><div className="statLabel">Tokens in / out</div><div className="statValue">{fmtNum((usage?.inputTokens||0) + (usage?.outputTokens||0))}</div><div className="statMeta">{fmtNum(usage?.inputTokens)} in · {fmtNum(usage?.outputTokens)} out</div></div>
-        <div className="card"><div className="statLabel">Cache read</div><div className="statValue">{fmtNum(usage?.cacheReadTokens)}</div><div className="statMeta">Reasoning: {fmtNum(usage?.reasoningTokens)}</div></div>
-        <div className="card"><div className="statLabel">Estimated cost</div><div className="statValue">{fmtMoney(usage?.estimatedCost)}</div><div className="statMeta">Reported: {fmtMoney(usage?.reportedCost)} · failures: {fmtNum(usage?.failures)}</div></div>
+        <div className="card"><div className="statLabel">Cache / reasoning</div><div className="statValue">{fmtNum(usage?.cacheReadTokens)}</div><div className="statMeta">Reasoning: {fmtNum(usage?.reasoningTokens)}</div></div>
+        <div className="card"><div className="statLabel">Estimated cost</div><div className="statValue">{fmtMoney(usage?.estimatedCost)}</div><div className="statMeta">Reported: {fmtMoney(usage?.reportedCost)}</div></div>
+      </div>
+
+      <div className="card">
+        <div className="cardHeader"><div><h2 className="cardTitle">7-day usage</h2><p className="cardSub">Calls and tokens over time.</p></div><div className="meta">Latency avg {fmtDuration(latency.avg)} · p50 {fmtDuration(latency.p50)} · p95 {fmtDuration(latency.p95)}</div></div>
+        <div className="grid twoEven">
+          <LineChart points={timeseries} valueKey="calls" label="Calls per day" />
+          <LineChart points={timeseries} valueKey="tokens" label="Tokens per day" />
+        </div>
       </div>
 
       <div className="grid twoEven">
@@ -410,27 +460,14 @@ function MetricsPage({usage, metrics}: any) {
           <div className="cardHeader"><div><h2 className="cardTitle">Calls by tier</h2><p className="cardSub">How work is being routed.</p></div></div>
           <div className="barChart">
             {byTier.length === 0 && <div className="empty">No routing data yet.</div>}
-            {byTier.map((t:any)=>(
-              <div className="barRow" key={String(t.tier)}>
-                <div className="barLabel"><span className={pillClass(t.tier)}>{t.tier || "unknown"}</span></div>
-                <div className="barTrack"><div className={`barFill ${t.tier==="local"||t.tier==="free"?"green":t.tier==="paid"?"amber":""}`} style={{width:`${(Number(t.calls||0)/maxCalls)*100}%`}}></div></div>
-                <div className="barValue">{fmtNum(t.calls)}</div>
-              </div>
-            ))}
+            {byTier.map((t:any)=>(<div className="barRow" key={String(t.tier)}><div className="barLabel"><span className={pillClass(t.tier)}>{t.tier || "unknown"}</span></div><div className="barTrack"><div className={`barFill ${t.tier==="local"||t.tier==="free"?"green":t.tier==="paid"?"amber":""}`} style={{width:`${(Number(t.calls||0)/maxCalls)*100}%`}}></div></div><div className="barValue">{fmtNum(t.calls)}</div></div>))}
           </div>
         </div>
-
         <div className="card">
           <div className="cardHeader"><div><h2 className="cardTitle">Activity (24h)</h2><p className="cardSub">Calls per hour.</p></div></div>
           <div className="barChart">
             {hourly.length === 0 && <div className="empty">No recent activity.</div>}
-            {hourly.slice(-12).map((h:any)=>(
-              <div className="barRow" key={String(h.hour)}>
-                <div className="barLabel mono">{String(h.hour).slice(11,16)}</div>
-                <div className="barTrack"><div className="barFill" style={{width:`${(Number(h.calls||0)/maxHour)*100}%`}}></div></div>
-                <div className="barValue">{fmtNum(h.calls)}</div>
-              </div>
-            ))}
+            {hourly.slice(-12).map((h:any)=>(<div className="barRow" key={String(h.hour)}><div className="barLabel mono">{String(h.hour).slice(11,16)}</div><div className="barTrack"><div className="barFill" style={{width:`${(Number(h.calls||0)/maxHour)*100}%`}}></div></div><div className="barValue">{fmtNum(h.calls)}</div></div>))}
           </div>
         </div>
       </div>
@@ -438,39 +475,33 @@ function MetricsPage({usage, metrics}: any) {
       <div className="grid twoEven">
         <div className="card">
           <div className="cardHeader"><div><h2 className="cardTitle">Model performance</h2><p className="cardSub">Success, latency, and volume.</p></div></div>
-          <div className="tableWrap">
-            <table>
-              <thead><tr><th>Model</th><th>Tier</th><th>Calls</th><th>Success</th><th>Avg latency</th><th>Tokens</th></tr></thead>
-              <tbody>
-                {byModel.length===0 && <tr><td colSpan={6} className="muted">No model data.</td></tr>}
-                {byModel.map((m:any, i:number)=>(
-                  <tr key={i}>
-                    <td className="mono">{m.provider_id}/{m.model_id}</td>
-                    <td><span className={pillClass(m.tier)}>{m.tier}</span></td>
-                    <td>{fmtNum(m.calls)}</td>
-                    <td>{fmtNum(m.successes)}/{fmtNum(m.failures)} fail</td>
-                    <td>{fmtDuration(m.avgLatencyMs)}</td>
-                    <td>{fmtNum(m.totalTokens)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          <div className="tableWrap"><table><thead><tr><th>Model</th><th>Tier</th><th>Calls</th><th>Success</th><th>Avg latency</th><th>Tokens</th></tr></thead><tbody>
+            {byModel.length===0 && <tr><td colSpan={6} className="muted">No model data.</td></tr>}
+            {byModel.map((m:any, i:number)=>(<tr key={i}><td className="mono">{m.provider_id}/{m.model_id}</td><td><span className={pillClass(m.tier)}>{m.tier}</span></td><td>{fmtNum(m.calls)}</td><td>{fmtNum(m.successes)}/{fmtNum(m.failures)} fail</td><td>{fmtDuration(m.avgLatencyMs)}</td><td>{fmtNum(m.totalTokens)}</td></tr>))}
+          </tbody></table></div>
+        </div>
+        <div className="card">
+          <div className="cardHeader"><div><h2 className="cardTitle">By project</h2><p className="cardSub">Spend and volume per project.</p></div></div>
+          <div className="barChart">
+            {byProject.length === 0 && <div className="empty">No project usage data.</div>}
+            {byProject.map((p:any, i:number)=>(<div className="barRow" key={i}><div className="barLabel">{p.project || "unassigned"}</div><div className="barTrack"><div className="barFill green" style={{width:`${(Number(p.calls||0)/maxProject)*100}%`}}></div></div><div className="barValue">{fmtNum(p.calls)}</div></div>))}
           </div>
         </div>
+      </div>
 
+      <div className="grid twoEven">
         <div className="card">
           <div className="cardHeader"><div><h2 className="cardTitle">Recent routing decisions</h2><p className="cardSub">Why Helm chose a model.</p></div></div>
           <div className="list">
             {recent.length===0 && <div className="empty">No decisions yet.</div>}
-            {recent.slice(0,12).map((d:Decision)=>(
-              <div className="listItem" key={d.id}>
-                <div className="listTop">
-                  <div className="listTitle mono">{d.chosen_provider}/{d.chosen_model}</div>
-                  <span className={pillClass(d.chosen_tier)}>{d.chosen_tier}</span>
-                </div>
-                <div className="listMeta">{d.reason || "—"} · {d.request_kind || "request"} · {fmtNum(d.estimated_input_tokens)} tok · {fmtTime(d.created_at)}</div>
-              </div>
-            ))}
+            {recent.slice(0,12).map((d:Decision)=>(<div className="listItem" key={d.id}><div className="listTop"><div className="listTitle mono">{d.chosen_provider}/{d.chosen_model}</div><span className={pillClass(d.chosen_tier)}>{d.chosen_tier}</span></div><div className="listMeta">{d.reason || "—"} · {d.request_kind || "request"} · {fmtNum(d.estimated_input_tokens)} tok · {fmtTime(d.created_at)}</div></div>))}
+          </div>
+        </div>
+        <div className="card">
+          <div className="cardHeader"><div><h2 className="cardTitle">Failures by kind</h2><p className="cardSub">What is going wrong.</p></div></div>
+          <div className="barChart">
+            {failuresByKind.length === 0 && <div className="empty">No failures recorded.</div>}
+            {failuresByKind.map((f:any, i:number)=>(<div className="barRow" key={i}><div className="barLabel">{f.kind}</div><div className="barTrack"><div className="barFill amber" style={{width:`${(Number(f.count||0)/Math.max(1,...failuresByKind.map((x:any)=>Number(x.count||0))))*100}%`}}></div></div><div className="barValue">{fmtNum(f.count)}</div></div>))}
           </div>
         </div>
       </div>
@@ -485,40 +516,64 @@ function AlertsPage({alerts}: any) {
       <div className="cardHeader"><div><h2 className="cardTitle">Alerts</h2><p className="cardSub">Limits, failures, and important events.</p></div></div>
       <div className="list">
         {items.length===0 && <div className="empty">No active alerts.</div>}
-        {items.map((a:AlertRow)=>(
-          <div className="listItem" key={a.id}>
-            <div className="listTop">
-              <div className="listTitle">{a.title || a.type || "Alert"}</div>
-              <span className={pillClass(a.severity === "critical" ? "failed" : a.severity === "warning" ? "warn" : "ok")}>{a.severity || "info"}</span>
-            </div>
-            <div className="listMeta">{a.message || "—"}</div>
-            <div className="listMeta">{fmtTime(a.created_at)}</div>
-          </div>
-        ))}
+        {items.map((a:AlertRow)=>(<div className="listItem" key={a.id}><div className="listTop"><div className="listTitle">{a.title || a.type || "Alert"}</div><span className={pillClass(a.severity === "critical" ? "failed" : a.severity === "warning" ? "warn" : "ok")}>{a.severity || "info"}</span></div><div className="listMeta">{a.message || "—"}</div><div className="listMeta">{fmtTime(a.created_at)}</div></div>))}
       </div>
     </div>
   );
 }
 
 function SettingsPage({health, healthErr}: any) {
+  const [settings, setSettings] = useState<Settings>({});
+  const [msg, setMsg] = useState<{kind:"ok"|"error"; text:string}|null>(null);
+  const [update, setUpdate] = useState<UpdateInfo | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => { (async () => { try { const r = await getJson<{settings: Settings}>("/api/settings"); setSettings(r.settings || {}); } catch {} })(); }, []);
+  async function loadUpdate() { setChecking(true); try { const u = await getJson<UpdateInfo>("/api/update/check"); setUpdate(u); } catch (e) { setUpdate({ error: String(e) }); } finally { setChecking(false); } }
+  useEffect(() => { loadUpdate(); }, []);
+  async function save(e: React.FormEvent) { e.preventDefault(); setSaving(true); setMsg(null); try { const r = await putJson<{settings: Settings}>("/api/settings", settings); setSettings(r.settings || settings); setMsg({kind:"ok", text:"Settings saved"}); } catch (err) { setMsg({kind:"error", text:String(err)}); } finally { setSaving(false); } }
+
+  const downloadUrl = update?.assets?.[0]?.url || update?.url;
   return (
-    <div className="grid twoEven">
-      <div className="card">
-        <div className="cardHeader"><div><h2 className="cardTitle">Runtime</h2><p className="cardSub">Local daemon status.</p></div></div>
-        {healthErr && <div className="msg error">{healthErr}</div>}
-        <div className="list">
-          <div className="listItem"><div className="statLabel">Status</div><div style={{marginTop:8}}><span className={pillClass(health?.status === "ok" ? "completed" : "failed")}>{health?.status || "offline"}</span></div></div>
-          <div className="listItem"><div className="statLabel">Version</div><div className="listMeta">{health?.version || "—"}</div></div>
-          <div className="listItem"><div className="statLabel">PID</div><div className="listMeta mono">{health?.pid || "—"}</div></div>
-          <div className="listItem"><div className="statLabel">Data home</div><div className="listMeta mono">{health?.home || "—"}</div></div>
+    <div className="grid" style={{gap:16}}>
+      <div className="grid twoEven">
+        <div className="card">
+          <div className="cardHeader"><div><h2 className="cardTitle">Routing & local model</h2><p className="cardSub">Applies to Helm routing. Restart/plugin reload may be needed for some values.</p></div></div>
+          <form onSubmit={save} className="formGrid">
+            <div><label>Allow paid models</label><select value={settings.allowPaid ? "true" : "false"} onChange={e=>setSettings({...settings, allowPaid: e.target.value==="true"})}><option value="true">Yes (paid after local/free/subscription)</option><option value="false">No</option></select></div>
+            <div><label>Local fallback enabled</label><select value={settings.localFallback ? "true":"false"} onChange={e=>setSettings({...settings, localFallback: e.target.value==="true"})}><option value="true">Yes</option><option value="false">No</option></select></div>
+            <div><label>Local model</label><input value={settings.localModel || ""} onChange={e=>setSettings({...settings, localModel: e.target.value})} /></div>
+            <div><label>Local context length</label><input type="number" value={settings.lmsContextLength ?? 8192} onChange={e=>setSettings({...settings, lmsContextLength: Number(e.target.value)})} /></div>
+            <div><label>Output reserve (tokens)</label><input type="number" value={settings.outputReserve ?? 4096} onChange={e=>setSettings({...settings, outputReserve: Number(e.target.value)})} /></div>
+            <div><label>Manual model pin (optional)</label><input value={settings.manualModel || ""} onChange={e=>setSettings({...settings, manualModel: e.target.value})} placeholder="provider/model" /></div>
+            <div><label>Retention days</label><input type="number" value={settings.retentionDays ?? 90} onChange={e=>setSettings({...settings, retentionDays: Number(e.target.value)})} /></div>
+            <div><label>Alert warn / critical</label><div className="split"><input type="number" step="0.01" value={settings.warnThreshold ?? 0.8} onChange={e=>setSettings({...settings, warnThreshold: Number(e.target.value)})} /><input type="number" step="0.01" value={settings.criticalThreshold ?? 0.95} onChange={e=>setSettings({...settings, criticalThreshold: Number(e.target.value)})} /></div></div>
+            <div className="full" style={{display:"flex", gap:10, alignItems:"center"}}><button className="btn primary" type="submit" disabled={saving}>{saving ? "Saving..." : "Save settings"}</button>{msg && <span className={`msg ${msg.kind}`} style={{margin:0}}>{msg.text}</span>}</div>
+          </form>
         </div>
-      </div>
-      <div className="card">
-        <div className="cardHeader"><div><h2 className="cardTitle">About Helm</h2><p className="cardSub">What this app does.</p></div></div>
-        <div className="list">
-          <div className="listItem"><div className="listTitle">Local-first routing</div><div className="listMeta">Helm tries local models first, then free, then paid only when needed.</div></div>
-          <div className="listItem"><div className="listTitle">Agent-driven work</div><div className="listMeta">Use Run to spin up agents per project. Monitor progress in Agents and inspect routing in Metrics.</div></div>
-          <div className="listItem"><div className="listTitle">Config</div><div className="listMeta">Advanced routing config lives in environment variables / platform config. A full settings editor can be added next.</div></div>
+
+        <div className="grid" style={{gap:16, alignContent:"start"}}>
+          <div className="card">
+            <div className="cardHeader"><div><h2 className="cardTitle">Updates</h2><p className="cardSub">Check GitHub releases for a newer installer.</p></div><button className="btn ghost" onClick={loadUpdate} disabled={checking}>{checking ? "Checking..." : "Check again"}</button></div>
+            {update?.error && <div className="msg error">{update.error}</div>}
+            {update && !update.error && (
+              <div className="list">
+                <div className="listItem"><div className="statLabel">Installed</div><div className="listMeta">{update.currentVersion}</div></div>
+                <div className="listItem"><div className="statLabel">Latest</div><div className="listMeta">{update.latestVersion || "unknown"}</div><div style={{marginTop:8}}>{update.updateAvailable ? <span className="pill warn">Update available</span> : <span className="pill ok">Up to date</span>}</div></div>
+                {update.updateAvailable && downloadUrl && <button className="btn primary" onClick={()=>window.open(downloadUrl, "_blank")}>Download installer{update.assets?.[0]?.name ? ` (${update.assets[0].name})` : ""}</button>}
+              </div>
+            )}
+          </div>
+          <div className="card">
+            <div className="cardHeader"><div><h2 className="cardTitle">Runtime</h2><p className="cardSub">Local daemon status.</p></div></div>
+            {healthErr && <div className="msg error">{healthErr}</div>}
+            <div className="list">
+              <div className="listItem"><div className="statLabel">Status</div><div style={{marginTop:8}}><span className={pillClass(health?.status === "ok" ? "completed" : "failed")}>{health?.status || "offline"}</span></div></div>
+              <div className="listItem"><div className="statLabel">Version / PID</div><div className="listMeta">{health?.version || "—"} · {health?.pid || "—"}</div></div>
+              <div className="listItem"><div className="statLabel">Data home</div><div className="listMeta mono">{health?.home || "—"}</div></div>
+            </div>
+          </div>
         </div>
       </div>
     </div>

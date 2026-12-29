@@ -1,5 +1,5 @@
 import http from "node:http";
-import { mkdirSync } from "node:fs";
+import fs, { mkdirSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { openDatabase } from "./db.js";
@@ -22,7 +22,16 @@ const db = openDatabase(dbPath);
 const executor = new Executor(db, { maxConcurrent: 2, pollMs: 500 });
 const port = Number(process.env.AGENT_PLATFORM_PORT ?? 4097);
 const startedAt = Date.now();
-const version = "0.1.0";
+function readVersion(): string {
+  try {
+    const pkgPath = path.resolve(process.cwd(), "package.json");
+    const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8")) as { version?: string };
+    return pkg.version || "0.2.0";
+  } catch {
+    return "0.2.0";
+  }
+}
+const version = readVersion();
 
 const server = http.createServer((req, res) => {
   void (async () => {

@@ -1,0 +1,181 @@
+import type { DatabaseSync } from "node:sqlite";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+
+export interface GitInfo {
+  available: boolean;
+  branch?: string;
+  remote?: string;
+  dirty?: boolean;
+  changedFiles?: number;
+  lastCommit?: { hash: string; message: string; date?: string };
+  status?: string;
+}
+
+export interface ContextInfo {
+  agentsMd: boolean;
+  skillsDir: boolean;
+  skills: number;
+  configFiles: string[];
+  hasPackageJson: boolean;
+  hasTests: boolean;
+}
+
+export interface ProjectStats {
+  total: number;
+  active: number;
+  completed: number;
+  failed: number;
+}
+
+function git(cwd: string, args: string[]): string | undefined {
+  try {
+    return execFileSync("git", args, {
+      cwd,
+      encoding: "utf8",
+      timeout: 5000,
+      stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
+    }).trim();
+  } catch {
+    return undefined;
+  }
+}
+
+export function getGitInfo(projectPath: string): GitInfo {
+  const inside = git(projectPath, ["rev-parse", "--is-inside-work-tree"]);
+  if (inside !== "true") return { available: false };
+  const branch = git(projectPath, ["rev-parse", "--abbrev-ref", "HEAD"]);
+  let remote: string | undefined;
+  const remoteOut = git(projectPath, ["remote", "get-url", "origin"]);
+  if (remoteOut) remote = redactRemote(remoteOut);
+  const statusOut = git(projectPath, ["status", "--porcelain"]) ?? "";
+  const statusLines = statusOut ? statusOut.split(/\r?\n/).filter(Boolean) : [];
+  let lastCommit: GitInfo["lastCommit"];
+  const logOut = git(projectPath, ["log", "-1", "--format=%H%n%s%n%cI"]);
+  if (logOut) {
+    const [hash, message, date] = logOut.split(/\r?\n/);
+    if (hash) lastCommit = { hash, message: message ?? "", date };
+  }
+  return {
+    available: true,
+    branch: branch || "(detached)",
+    remote,
+    dirty: statusLines.length > 0,
+    changedFiles: statusLines.length,
+    lastCommit,
+    status: statusLines.slice(0, 30).join("\n"),
+  };
+}
+
+function redactRemote(url: string): string {
+  // Strip credentials from https URLs like https://user:token@github.com/...
+  return url.replace(/^(https?:\/\/)[^@/]+@/, "$1");
+}
+
+export function getContextInfo(projectPath: string, skillsRoot?: string): ContextInfo {
+  const exists = (p: string): boolean => {
+    try {
+      return fs.existsSync(p);
+    } catch {
+      return false;
+    }
+  };
+  const configCandidates = [
+    "package.json",
+    "tsconfig.json",
+    "pyproject.toml",
+    "requirements.txt",
+    "Cargo.toml",
+    "go.mod",
+    "pom.xml",
+    "build.gradle",
+    "Makefile",
+    "Dockerfile",
+    ".github",
+  ];
+  const configFiles = configCandidates.filter((f) => exists(path.join(projectPath, f)));
+  const localSkillsDir = path.join(projectPath, ".opencode", "skills");
+  const userSkillsDir = skillsRoot ?? path.join(process.env.USERPROFILE ?? process.env.HOME ?? "", ".config", "opencode", "skills");
+  let skills = 0;
+  for (const dir of [localSkillsDir, userSkillsDir]) {
+    if (exists(dir)) {
+      try {
+        skills += fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory()).length;
+      } catch {
+        // ignore
+      }
+    }
+  }
+  const hasTests =
+    exists(path.join(projectPath, "tests")) ||
+    exists(path.join(projectPath, "test")) ||
+    exists(path.join(projectPath, "__tests__")) ||
+    (() => {
+      try {
+        const pkg = JSON.parse(fs.readFileSync(path.join(projectPath, "package.json"), "utf8")) as {
+          scripts?: Record<string, string>;
+        };
+        return Boolean(pkg.scripts && (pkg.scripts.test || pkg.scripts["test:unit"]));
+      } catch {
+        return false;
+      }
+    })();
+  return {
+    agentsMd: exists(path.join(projectPath, "AGENTS.md")) || exists(path.join(projectPath, ".opencode", "AGENTS.md")),
+    skillsDir: exists(localSkillsDir),
+    skills,
+    configFiles,
+    hasPackageJson: exists(path.join(projectPath, "package.json")),
+    hasTests,
+  };
+}
+
+export function getProjectStats(db: DatabaseSync, projectId: string): ProjectStats {
+  const row = db
+    .prepare(
+      `SELECT COUNT(*) AS total,
+              SUM(CASE WHEN status IN ('queued','running','waiting','blocked') THEN 1 ELSE 0 END) AS active,
+              SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) AS completed,
+              SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failed
+       FROM tasks WHERE project_id = ?`,
+    )
+    .get(projectId) as { total?: number; active?: number; completed?: number; failed?: number } | undefined;
+  return {
+    total: Number(row?.total ?? 0),
+    active: Number(row?.active ?? 0),
+    completed: Number(row?.completed ?? 0),
+    failed: Number(row?.failed ?? 0),
+  };
+}
+
+export function getProject(db: DatabaseSync, id: string): any | undefined {
+  return db.prepare("SELECT * FROM projects WHERE id = ?").get(id);
+}
+
+export function getProjectDetail(db: DatabaseSync, id: string): any | undefined {
+  const project = getProject(db, id);
+  if (!project) return undefined;
+  const stats = getProjectStats(db, id);
+  const gitInfo = getGitInfo(project.path);
+  const context = getContextInfo(project.path);
+  const tasks = db
+    .prepare("SELECT * FROM tasks WHERE project_id = ? ORDER BY created_at DESC LIMIT 200")
+    .all(id);
+  return { project, stats, git: gitInfo, context, tasks };
+}
+
+export function deleteProject(db: DatabaseSync, id: string): boolean {
+  const result = db.prepare("DELETE FROM projects WHERE id = ?").run(id);
+  return Number(result.changes ?? 0) > 0;
+}
+
+export function listProjectsWithGit(db: DatabaseSync): any[] {
+  const projects = db.prepare("SELECT * FROM projects ORDER BY updated_at DESC").all() as Array<any>;
+  return projects.map((p) => ({
+    ...p,
+    stats: getProjectStats(db, p.id),
+    git: getGitInfo(p.path),
+  }));
+}
