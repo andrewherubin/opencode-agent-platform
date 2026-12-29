@@ -249,17 +249,37 @@ local:
   permitted fallback candidate if one exists (marked `cooled=true` and explained), or reject with
   the earliest recovery time. Never pick a model that fails a hard constraint.
 
-### 3.5 Subagents
+### 3.5 Subagents and routing contexts
 
-- Every child session request goes through the same `session.context` router, so subagents are
-  routed per request on their real payload.
-- The `subagent` tool `execute.before` hook is still used to capture delegation intent (agent,
-  task text, owned scope, task ID) so the child's task record and routing hints are known before
-  the first step; the actual model choice happens at request time.
-- Subagents share the single local slot via the lease. One gets local; concurrent siblings offload
-  to free/subscription/paid instead of waiting.
-- Agent-level policy can set `allowLocal`, tier ceilings, or `localOnly` (default: all agents may
-  use local when it fits).
+Routing uses an explicit **request origin** so root work and leaf work behave differently:
+
+| Origin | Typical source | Can delegate? | Routing preference |
+|--------|----------------|---------------|--------------------|
+| `user` | direct user prompt in a primary session | yes (when agent profile allows) | prefer delegation-capable model/agent for orchestrator workflows; normal tier order |
+| `orchestrator` | root task / orchestrator session | yes | prefer models with reliable tool use for planning/delegation; normal tier order |
+| `subagent` | child task / child session | **no by default** | prefer best model for the leaf task; no delegation capability required |
+| `system` | title/compaction/generate/internal | no | request-kind-specific (fast/long-context) |
+
+Rules:
+
+- **No sub-subagents by default.** Child sessions receive `spawnDepthRemaining=0` unless a task
+  explicitly opts in. The `subagent` / `platform_delegate` / `platform_wait` tools are denied for
+  leaf roles (`explorer`, `reviewer`, default `coder` subagent). This prevents runaway trees and
+  avoids asking small/free models to orchestrate.
+- **Separate routing protocols.** User/orchestrator requests may prefer a model that is known to
+  handle tool-driven delegation reliably (learned from `model_task_stats`: delegation success,
+  tool-call success). Subagent requests are routed purely on task fit (context, modality, tools
+  needed for the leaf task, cost/tier) and never boosted for delegation ability.
+- **Free/local models can still be orchestrators only when capable.** Capability is observed, not
+  assumed: if a model repeatedly fails to spawn/drive subagents correctly, it gets a delegation
+  penalty for `orchestrator` requests but remains eligible for normal leaf tasks.
+- Every child session request still goes through the same `session.context` router (per real
+  payload). The `subagent` tool `execute.before` hook captures delegation intent (agent, task
+  text, owned scope, task ID) before first step.
+- Subagents share the single local slot via lease. One gets local; concurrent siblings offload to
+  free/subscription/paid instead of waiting.
+- Agent-level policy can set `allowLocal`, tier ceilings, `localOnly`, or `canDelegate`
+  (default: only orchestrator/root can delegate).
 
 ---
 
@@ -281,13 +301,13 @@ did not fit.
 Defined by the plugin via OpenCode agent transforms (and exportable as normal OpenCode agent
 files):
 
-| Agent | Mode | Role | Tools | Notes |
-|-------|------|------|-------|-------|
-| `orchestrator` | primary | Plans, delegates, reviews, integrates, signs off | platform delegate/wait/finish, read-only repo tools, test shell | Slim prompt; no static docs; uses skills |
-| `coder` | primary/subagent | Implements in owned scope | read/edit/write/glob/grep + test shell | Uses `coder` skill when needed |
-| `explorer` | subagent | Read-only research | read/glob/grep/list | Returns concise findings |
-| `reviewer` | subagent | Reviews diffs, runs tests | read-only + test shell | Uses review skill |
-| `quick` | primary | Greetings, quick Q&A, summaries, titles | none or read-only | Local-friendly; tiny prompt; ideal for local 8K |
+| Agent | Mode | Role | Tools | Can delegate | Notes |
+|-------|------|------|-------|--------------|-------|
+| `orchestrator` | primary | Plans, delegates, reviews, integrates, signs off | platform delegate/wait/finish, read-only repo tools, test shell | yes | Slim prompt; no static docs; uses skills |
+| `coder` | primary/subagent | Implements in owned scope | read/edit/write/glob/grep + test shell | no (leaf default) | Uses `coder` skill when needed |
+| `explorer` | subagent | Read-only research | read/glob/grep/list | no | Returns concise findings |
+| `reviewer` | subagent | Reviews diffs, runs tests | read-only + test shell | no | Uses review skill |
+| `quick` | primary | Greetings, quick Q&A, summaries, titles | none or read-only | no | Local-friendly; tiny prompt; ideal for local 8K |
 
 Tool schemas are a large hidden token cost; restricting each role's tool allowlist is as
 important as shortening prompts. The default `quick` profile (no tools, tiny system prompt) makes
