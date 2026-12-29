@@ -13,7 +13,9 @@
     "test:integration": "npm run build && vitest run tests/integration",
     "daemon": "node dist/daemon.js",
     "cli": "node dist/cli.js",
-    "install:plugin": "node scripts/install-plugin.mjs"
+    "install:plugin": "node scripts/install-plugin.mjs",
+    "ui:dev": "npm --prefix ui run dev",
+    "ui:build": "npm --prefix ui run build"
   },
   "devDependencies": {
     "@opencode/plugin": "2.6.7",

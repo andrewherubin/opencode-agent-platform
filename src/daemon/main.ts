@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { openDatabase } from "./db.js";
 import { handleRequest } from "./api.js";
+import { serveStatic } from "./static.js";
 
 function platformHome(): string {
   if (process.env.AGENT_PLATFORM_HOME) return process.env.AGENT_PLATFORM_HOME;
@@ -23,7 +24,11 @@ const startedAt = Date.now();
 const version = "0.1.0";
 
 const server = http.createServer((req, res) => {
-  handleRequest(req, res, db, { startedAt, home, version }).catch((error) => {
+  void (async () => {
+    // Serve built UI static files (ui/dist) before API/404 handling.
+    if (await serveStatic(req, res)) return;
+    await handleRequest(req, res, db, { startedAt, home, version });
+  })().catch((error) => {
     if (!res.headersSent) {
       res.writeHead(500, { "content-type": "application/json" });
       res.end(JSON.stringify({ code: "internal_error", message: "Internal server error" }));

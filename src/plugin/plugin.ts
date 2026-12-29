@@ -8,6 +8,7 @@ import { SmartRouter, type RouterHost } from "./router.js";
 import { applyAgentProfiles } from "./agents.js";
 import { TaskExecutor } from "./task-executor.js";
 import { registerPlatformTools } from "./tools.js";
+import { pollUsageLimits } from "./usage-limits.js";
 import type { Candidate, Issue } from "../core/types.js";
 
 type AnyRecord = Record<string, unknown>;
@@ -447,6 +448,30 @@ export default Plugin.define({
     const executor = new TaskExecutor({ ctx, projectPath, daemonBaseUrl: daemon.baseURL });
     executor.start();
     cleanups.push(() => executor.stop());
+
+    // Periodic usage-limits reporting + daemon-side evaluation (best-effort).
+    const limitsTimer = setInterval(() => {
+      void guard(async () => {
+        await pollUsageLimits(daemon, ctx);
+        await daemon.post("/api/limits/evaluate", {});
+        await daemon.post("/api/budgets/evaluate", {});
+      }, log, "usage-limits.poll");
+    }, 60_000);
+    (limitsTimer as unknown as { unref?: () => void }).unref?.();
+    cleanups.push(() => clearInterval(limitsTimer));
+    // Kick once on startup (non-blocking).
+    void guard(async () => {
+      await pollUsageLimits(daemon, ctx);
+      await daemon.post("/api/limits/evaluate", {});
+      await daemon.post("/api/budgets/evaluate", {});
+    }, log, "usage-limits.initial");
+
+    // Register this plugin instance with the daemon (best-effort).
+    try {
+      await daemon.post("/api/plugin_instances/register", { projectPath, capabilities: { pid: process.pid } });
+    } catch {
+      // ignore
+    }
 
     log(`info agent-platform plugin ready daemon=${daemon.baseURL} local=${config.localFallback ? config.localModel : "off"}`);
 

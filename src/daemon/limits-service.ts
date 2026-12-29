@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
 import type { NotificationPayload } from "./notifications.js";
 import { sendDesktopNotification, sendWebhook } from "./notifications.js";
+import { evaluateBudgets as evaluateBudgetAlerts } from "./budget-service.js";
 
 export interface AlertInput {
   type: string;
@@ -105,9 +106,9 @@ export function evaluateUsageLimits(db: DatabaseSync, warnAt = 0.8, criticalAt =
   return created;
 }
 
-export function evaluateBudgets(_db: DatabaseSync): string[] {
-  // Spend aggregation and budget enforcement are wired in later phases.
-  return [];
+export function evaluateBudgets(db: DatabaseSync): string[] {
+  // Spend aggregation and budget enforcement live in budget-service; delegate so callers get alert IDs.
+  return evaluateBudgetAlerts(db).alertIds;
 }
 
 export async function notify(_db: DatabaseSync, payload: NotificationPayload, webhookUrl?: string): Promise<void> {

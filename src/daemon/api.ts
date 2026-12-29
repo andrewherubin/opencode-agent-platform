@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type {
   ApiError,
@@ -18,6 +19,14 @@ import {
   markAlertRead,
   upsertUsageLimit,
 } from "./limits-service.js";
+import {
+  createBudget,
+  deleteBudget,
+  evaluateBudgets,
+  getBudget,
+  getBudgetStatus,
+  listBudgets,
+} from "./budget-service.js";
 import { DASHBOARD_HTML } from "./dashboard.js";
 import {
   acquireLease,
@@ -201,6 +210,85 @@ export async function handleRequest(
       const body = await readJsonBody<{ warnAt?: unknown; criticalAt?: unknown }>(req);
       const created = evaluateUsageLimits(db, asNumber(body.warnAt) ?? 0.8, asNumber(body.criticalAt) ?? 0.95);
       sendJson(res, 200, { created });
+      return;
+    }
+
+    if (pathname === "/api/budgets" && method === "GET") {
+      const items = listBudgets(db).map((budget) => ({ ...budget, status: getBudgetStatus(db, budget) }));
+      sendJson(res, 200, { items });
+      return;
+    }
+
+    if (pathname === "/api/budgets" && method === "POST") {
+      const body = await readJsonBody<{
+        scope?: unknown;
+        scopeID?: unknown;
+        period?: unknown;
+        metric?: unknown;
+        limit?: unknown;
+        warnThreshold?: unknown;
+        criticalThreshold?: unknown;
+        enforce?: unknown;
+      }>(req);
+      const budget = createBudget(db, {
+        scope: requireString(body.scope, "scope"),
+        scopeID: asString(body.scopeID) ?? null,
+        period: requireString(body.period, "period"),
+        metric: requireString(body.metric, "metric"),
+        limit: requireNumber(body.limit, "limit"),
+        warnThreshold: asNumber(body.warnThreshold),
+        criticalThreshold: asNumber(body.criticalThreshold),
+        enforce: asString(body.enforce),
+      });
+      sendJson(res, 201, { budget, status: getBudgetStatus(db, budget) });
+      return;
+    }
+
+    if (pathname === "/api/budgets/evaluate" && method === "POST") {
+      const result = evaluateBudgets(db);
+      sendJson(res, 200, result);
+      return;
+    }
+
+    const budgetMatch = pathname.match(/^\/api\/budgets\/([^/]+)$/);
+    if (budgetMatch && method === "GET") {
+      const budget = getBudget(db, budgetMatch[1]);
+      if (!budget) {
+        sendError(res, 404, "not_found", "Budget not found");
+        return;
+      }
+      sendJson(res, 200, { budget, status: getBudgetStatus(db, budget) });
+      return;
+    }
+
+    if (budgetMatch && method === "DELETE") {
+      const deleted = deleteBudget(db, budgetMatch[1]);
+      if (!deleted) {
+        sendError(res, 404, "not_found", "Budget not found");
+        return;
+      }
+      sendJson(res, 200, { ok: true, id: budgetMatch[1] });
+      return;
+    }
+
+    if (pathname === "/api/plugin_instances" && method === "GET") {
+      const rows = db.prepare("SELECT * FROM plugin_instances ORDER BY last_seen_at DESC").all();
+      sendJson(res, 200, { items: rows });
+      return;
+    }
+
+    if (pathname === "/api/plugin_instances/register" && method === "POST") {
+      const body = await readJsonBody<{ id?: unknown; projectPath?: unknown; capabilities?: unknown }>(req);
+      const id = asString(body.id) ?? randomUUID();
+      const projectPath = requireString(body.projectPath, "projectPath");
+      const caps = body.capabilities ?? {};
+      const now = Date.now();
+      db.prepare(
+        `INSERT INTO plugin_instances (id, project_path, last_seen_at, capabilities)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET project_path=excluded.project_path, last_seen_at=excluded.last_seen_at, capabilities=excluded.capabilities`,
+      ).run(id, projectPath, now, JSON.stringify(caps));
+      sendJson(res, 200, { id, ok: true });
       return;
     }
 
