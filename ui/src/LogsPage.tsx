@@ -119,7 +119,6 @@ export function LogsPage({ onOpenTask }: { onOpenTask: (taskId: string) => void 
   const [diagnostics, setDiagnostics] = useState<DiagnosticRow[]>([]);
   const [description, setDescription] = useState("");
   const [title, setTitle] = useState("");
-  const [agent, setAgent] = useState("coder");
   const [projectPath, setProjectPath] = useState("");
   const [createPR, setCreatePR] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -207,7 +206,6 @@ export function LogsPage({ onOpenTask }: { onOpenTask: (taskId: string) => void 
       const body: Record<string, unknown> = {
         description: description.trim() || undefined,
         title: title.trim() || undefined,
-        agent,
         createPR,
       };
       if (since !== undefined) body.since = since;
@@ -307,14 +305,6 @@ export function LogsPage({ onOpenTask }: { onOpenTask: (taskId: string) => void 
             <div>
               <label>Title (optional)</label>
               <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="short bug title" />
-            </div>
-            <div>
-              <label>Agent</label>
-              <select value={agent} onChange={(e) => setAgent(e.target.value)}>
-                <option value="coder">coder</option>
-                <option value="orchestrator">orchestrator</option>
-                <option value="quick">quick</option>
-              </select>
             </div>
             <div>
               <label>Repository path (optional)</label>

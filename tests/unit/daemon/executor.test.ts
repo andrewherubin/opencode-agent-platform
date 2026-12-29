@@ -25,7 +25,7 @@ describe("executor", () => {
 
       expect(seen).toHaveLength(1);
       expect(seen[0].projectPath).toBe(generalWorkspace);
-      expect(seen[0].agent).toBe("general");
+      expect(seen[0].agent).toBe("quick");
       expect(seen[0].prompt).toBe("general task");
       expect(getTask(db, task.id)?.status).toBe("completed");
     } finally {

@@ -5,6 +5,7 @@ import { claimTask, readyTasks, updateTaskStatus, type TaskRow } from "./task-se
 import { runOpencode } from "./opencode-runner.js";
 import { generalWorkspaceDir } from "./paths.js";
 import { createLogger, type Logger } from "../core/logger.js";
+import { createTaskWorktree, isGitRepo } from "./git-worktree-service.js";
 
 export interface ExecutorOptions {
   db?: DatabaseSync;
@@ -22,6 +23,8 @@ export interface ExecutorOptions {
   agent?: string;
   /** Working directory for tasks without a project (defaults to `<platform home>/general`). */
   generalWorkspace?: string;
+  /** Whether to run tasks in isolated git worktrees (default true). */
+  useWorktrees?: boolean;
   logger?: Logger;
   runner?: (input: {
     prompt: string;
@@ -45,6 +48,7 @@ export class Executor {
   private model?: string;
   private agent?: string;
   private generalWorkspace: string;
+  private useWorktrees: boolean;
   private logger: Logger;
   private runner: (input: {
     prompt: string;
@@ -69,13 +73,18 @@ export class Executor {
       opts = (dbOrOptions as ExecutorOptions) ?? {};
       this.db = (opts.db ?? opts.database) as DatabaseSync;
     }
-    this.maxConcurrent = opts.maxConcurrent ?? opts.maxConcurrency ?? 2;
+    this.maxConcurrent =
+      opts.maxConcurrent ??
+      opts.maxConcurrency ??
+      Number(process.env.QUARTERDECK_MAX_CONCURRENT ?? 8) ??
+      8;
     this.pollMs =
       opts.pollMs ?? opts.pollIntervalMs ?? opts.pollInterval ?? opts.intervalMs ?? opts.interval ?? 500;
     this.timeoutMs = opts.timeoutMs ?? opts.timeout ?? Number(process.env.QUARTERDECK_TASK_TIMEOUT_MS ?? 1800000);
     this.model = opts.model;
     this.agent = opts.agent;
     this.generalWorkspace = opts.generalWorkspace ?? generalWorkspaceDir();
+    this.useWorktrees = opts.useWorktrees !== false;
     this.logger = opts.logger ?? createLogger({ scope: "executor" });
     this.runner = opts.runner ?? runOpencode;
   }
@@ -116,9 +125,28 @@ export class Executor {
     if (promises.length) await Promise.allSettled(promises);
   }
 
-  async executeTask(task: { id: string; goal: string; agent: string | null }, projectPath: string): Promise<void> {
+  async executeTask(task: { id: string; title?: string; goal: string; agent: string | null }, projectPath: string): Promise<void> {
     const now = Date.now();
     const sessionID = randomUUID();
+
+    // Resolve an isolated worktree so tasks never run directly on the user's main branch.
+    let effectiveProjectPath = projectPath;
+    let branch = "(none)";
+    if (this.useWorktrees) {
+      const worktreeInfo = createTaskWorktree(projectPath, task.id, task.title ?? undefined);
+      effectiveProjectPath = worktreeInfo.worktreePath;
+      branch = worktreeInfo.branch;
+      if (worktreeInfo.error) {
+        this.logger.warn("task.worktree_failed", "Failed to create task worktree; running in project path", {
+          taskID: task.id,
+          projectPath,
+          error: worktreeInfo.error,
+        });
+      }
+    }
+
+    const prompt = this.buildPrompt(task, projectPath, branch);
+
     try {
       this.db
         .prepare(
@@ -127,18 +155,19 @@ export class Executor {
         )
         .run(sessionID, task.id, task.agent ?? this.agent ?? null, null, this.model ?? null, now, now);
 
-      this.emitEvent("task.started", task.id, { sessionID, projectPath });
+      this.emitEvent("task.started", task.id, { sessionID, projectPath: effectiveProjectPath, branch });
       this.logger.info("task.started", "Task execution started", {
         taskID: task.id,
         sessionID,
         agent: task.agent ?? this.agent ?? null,
-        projectPath,
+        projectPath: effectiveProjectPath,
+        branch,
       });
       const taskStartedAt = Date.now();
 
       const result = await this.runner({
-        prompt: task.goal,
-        projectPath,
+        prompt,
+        projectPath: effectiveProjectPath,
         agent: task.agent ?? this.agent,
         model: this.model,
         taskID: task.id,
@@ -200,6 +229,30 @@ export class Executor {
     }
   }
 
+  private buildPrompt(task: { id: string; goal: string; agent: string | null }, projectPath: string, branch: string): string {
+    const base = task.goal;
+    if (!this.useWorktrees || !isGitRepo(projectPath)) return base;
+    const lines: string[] = [
+      base,
+      "",
+      "Git and PR requirements (required for this task):",
+      "- Inspect `git status` first. Do not disturb, revert, or commit pre-existing unrelated changes; stage ONLY the files you changed.",
+      `- You are working in an isolated worktree on branch \`${branch}\`. Never commit to or push the main branch.`,
+      `- Create a new branch from the current HEAD if needed: \`git switch -c <name>\` (or \`git checkout -b <name>\`).`,
+      `- Commit with a conventional message, e.g. \`feat: <summary>\`.`,
+      "- Never force-push and never rewrite history.",
+      "- Keep the main branch up to date: before starting, run `git fetch origin` and fast-forward local main if clean.",
+      `- Push the branch: \`git push -u origin ${branch}\`.`,
+      "- Open a pull request with the GitHub CLI:",
+      `  \`gh pr create --title "<title>" --body "..."\` (base the default branch, head ${branch}).`,
+      "- The PR body must include: task id, root cause/summary, files changed, and tests run.",
+      "- If `gh` is unavailable or not authenticated, write the PR body to a file and report the pushed branch plus manual PR instructions instead of failing silently.",
+      "- Include the PR URL (or branch name + PR body path) in your final report.",
+      "- After completing the task, ensure the worktree is clean (no uncommitted changes left behind).",
+    ];
+    return lines.join("\n");
+  }
+
   private resolveProjectPath(task: Pick<TaskRow, "id" | "project_id">): string {
     if (task.project_id) {
       const project = this.db
@@ -216,7 +269,7 @@ export class Executor {
   }
 
   // Compatibility alias used by possible callers/tests.
-  async runTask(task: { id: string; goal: string; agent: string | null }, projectPath?: string): Promise<void> {
+  async runTask(task: { id: string; title?: string; goal: string; agent: string | null }, projectPath?: string): Promise<void> {
     if (projectPath) {
       await this.executeTask(task, projectPath);
       return;

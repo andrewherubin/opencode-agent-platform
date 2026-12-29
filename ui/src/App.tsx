@@ -95,7 +95,6 @@ export function App() {
 
   const [selectedProjectPath, setSelectedProjectPath] = useState(() => localStorage.getItem("quarterdeck.projectPath") || "");
   const [prompt, setPrompt] = useState("");
-  const [agent, setAgent] = useState("general");
   const [model, setModel] = useState("");
   const [runBusy, setRunBusy] = useState(false);
   const [runMsg, setRunMsg] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
@@ -146,7 +145,7 @@ export function App() {
     if (!prompt.trim()) { setRunMsg({ kind: "error", text: "Enter a goal for the agent." }); return; }
     setRunBusy(true);
     try {
-      const res = await postJson<{task: Task}>("/api/run", { projectPath: activeProjectPath || undefined, prompt: prompt.trim(), agent, model: model.trim() || undefined });
+      const res = await postJson<{task: Task}>("/api/run", { projectPath: activeProjectPath || undefined, prompt: prompt.trim(), model: model.trim() || undefined });
       setRunMsg({ kind: "ok", text: `Agent started (task ${shortId(res.task?.id)}).` });
       setPrompt(""); setSelectedTaskId(res.task?.id || ""); setPage("agents");
       await refresh();
@@ -190,7 +189,7 @@ export function App() {
           </div>
         </div>
 
-        {page === "run" && <RunPage projects={projects} selectedProjectPath={activeProjectPath} setSelectedProjectPath={setSelectedProjectPath} agent={agent} setAgent={setAgent} model={model} setModel={setModel} prompt={prompt} setPrompt={setPrompt} onRun={onRun} runBusy={runBusy} runMsg={runMsg} tasks={visibleTasks.slice(0,8)} onSelectTask={(id:string)=>{setSelectedTaskId(id); setPage("agents");}} />}
+        {page === "run" && <RunPage projects={projects} selectedProjectPath={activeProjectPath} setSelectedProjectPath={setSelectedProjectPath} model={model} setModel={setModel} prompt={prompt} setPrompt={setPrompt} onRun={onRun} runBusy={runBusy} runMsg={runMsg} tasks={visibleTasks.slice(0,8)} onSelectTask={(id:string)=>{setSelectedTaskId(id); setPage("agents");}} />}
         {page === "projects" && <ProjectsPage projects={projects} refresh={refresh} onSelect={(p:Project)=>{setSelectedProjectPath(p.path); setPage("run");}} />}
         {page === "agents" && <AgentsPage tasks={visibleTasks} selectedTaskId={selectedTaskId} setSelectedTaskId={setSelectedTaskId} taskDetail={taskDetail} taskTree={taskTree} />}
         {page === "metrics" && <MetricsPage usage={usage} metrics={metrics} timeseries={timeseries} />}
@@ -203,14 +202,13 @@ export function App() {
 }
 
 function RunPage(props: any) {
-  const { projects, selectedProjectPath, setSelectedProjectPath, agent, setAgent, model, setModel, prompt, setPrompt, onRun, runBusy, runMsg, tasks, onSelectTask } = props;
+  const { projects, selectedProjectPath, setSelectedProjectPath, model, setModel, prompt, setPrompt, onRun, runBusy, runMsg, tasks, onSelectTask } = props;
   return (
     <div className="grid two">
       <div className="card">
-        <div className="cardHeader"><div><h2 className="cardTitle">Spin up an agent</h2><p className="cardSub">Pick a project or leave it empty for the general agent, define the goal, and let Quarterdeck route and run it.</p></div></div>
+        <div className="cardHeader"><div><h2 className="cardTitle">Spin up an agent</h2><p className="cardSub">Pick a project or leave it empty for the general agent, define the goal, and let Quarterdeck pick the right agent and route and run it.</p></div></div>
         <form onSubmit={onRun} className="formGrid">
           <div><label>Project</label><select value={selectedProjectPath} onChange={e=>setSelectedProjectPath(e.target.value)}><option value="">No project (general)</option>{projects.map((p:Project)=><option key={p.id} value={p.path}>{p.name} — {p.path}</option>)}</select></div>
-          <div><label>Agent</label><select value={agent} onChange={e=>setAgent(e.target.value)}><option value="general">general (no project context needed)</option><option value="orchestrator">orchestrator (plans & delegates)</option><option value="coder">coder (implements)</option><option value="quick">quick (fast/small)</option></select></div>
           <div className="full"><label>Goal</label><textarea value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder="Describe the outcome you want. Be specific about what should change, what done looks like, and any constraints." /></div>
           <div><label>Model override (optional)</label><input value={model} onChange={e=>setModel(e.target.value)} placeholder="provider/model (leave empty for auto routing)" /></div>
           <div style={{display:"flex", alignItems:"end"}}><button className="btn primary" disabled={runBusy} type="submit">{runBusy ? "Starting..." : "Run agent"}</button></div>

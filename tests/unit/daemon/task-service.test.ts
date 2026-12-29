@@ -25,14 +25,14 @@ describe("task service", () => {
     const db = openDatabase(":memory:");
     const task = handoff(db, { projectPath: "/tmp/proj2", goal: "handoff goal" });
     expect(task.status).toBe("queued");
-    expect(task.agent).toBe("orchestrator");
+    expect(task.agent).toBe("quick");
   });
 
   it("creates a general task without a project", () => {
     const db = openDatabase(":memory:");
     const task = createTask(db, { goal: "say hi" });
     expect(task.project_id).toBeNull();
-    expect(task.agent).toBe("general");
+    expect(task.agent).toBe("quick");
     expect(readyTasks(db).map((t) => t.id)).toContain(task.id);
   });
 
@@ -40,7 +40,7 @@ describe("task service", () => {
     const db = openDatabase(":memory:");
     const task = handoff(db, { goal: "general goal" });
     expect(task.project_id).toBeNull();
-    expect(task.agent).toBe("general");
+    expect(task.agent).toBe("quick");
   });
 
   it("dependencies gate readiness", () => {

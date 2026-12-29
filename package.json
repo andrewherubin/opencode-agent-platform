@@ -1,6 +1,6 @@
 {
   "name": "quarterdeck",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "private": true,
   "type": "module",
   "description": "Quarterdeck — local agent command center: local-first routing, orchestration, usage tracking, and desktop control.",

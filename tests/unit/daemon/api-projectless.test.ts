@@ -34,7 +34,7 @@ describe("projectless API routes", () => {
     const res = await call(db, "POST", "/api/run", { prompt: "hello" });
     expect(res.status).toBe(201);
     expect(res.body.task.project_id).toBeNull();
-    expect(res.body.task.agent).toBe("general");
+    expect(res.body.task.agent).toBe("quick");
   });
 
   it("treats the general workspace path as no project", async () => {
@@ -45,7 +45,7 @@ describe("projectless API routes", () => {
     });
     expect(res.status).toBe(201);
     expect(res.body.task.project_id).toBeNull();
-    expect(res.body.task.agent).toBe("general");
+    expect(res.body.task.agent).toBe("quick");
   });
 
   it("allows /api/tasks and /api/handoff without a project", async () => {
@@ -53,7 +53,7 @@ describe("projectless API routes", () => {
     const created = await call(db, "POST", "/api/tasks", { goal: "task goal" });
     expect(created.status).toBe(201);
     expect(created.body.task.project_id).toBeNull();
-    expect(created.body.task.agent).toBe("general");
+    expect(created.body.task.agent).toBe("quick");
 
     const handoff = await call(db, "POST", "/api/handoff", { goal: "handoff goal", agent: "quick" });
     expect(handoff.status).toBe(201);

@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
+import { selectAgent } from "../core/classify.js";
 
 export interface ProjectRow {
   id: string;
@@ -83,7 +84,7 @@ export function createTask(
     input.title ?? input.goal.slice(0, 80),
     input.goal,
     input.priority ?? 0,
-    input.agent ?? (project ? null : "general"),
+    input.agent ?? selectAgent(input.goal, !!project),
     JSON.stringify(input.scope ?? {}),
     JSON.stringify(input.acceptance ?? {}),
     JSON.stringify(input.budget ?? {}),
@@ -226,7 +227,7 @@ export function handoff(
     projectPath: input.projectPath,
     goal: input.goal,
     title: input.title,
-    agent: input.agent ?? (input.projectPath ? "orchestrator" : "general"),
+    agent: input.agent ?? selectAgent(input.goal, !!input.projectPath),
     budget: input.budget,
   });
 }
