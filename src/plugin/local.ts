@@ -38,6 +38,14 @@ export interface LoadedLmsModel {
   status?: string;
   ttlMs?: number;
   contextLength?: number;
+  maxContextLength?: number;
+}
+
+export interface DiscoveredLocalModel {
+  id: string;
+  contextLength?: number;
+  maxContextLength?: number;
+  loaded: boolean;
 }
 
 function sleepDefault(ms: number): Promise<void> {
@@ -186,6 +194,51 @@ export class LocalManager {
     } catch {
       return undefined;
     }
+  }
+
+  async discoverModel(preferred = this.opts.model): Promise<DiscoveredLocalModel | undefined> {
+    const wanted = preferred.trim();
+    const binary = this.resolveBinary();
+    const loaded = binary ? await this.loadedLlms(binary) : undefined;
+
+    if (wanted) {
+      const match = loaded?.find((entry) => this.matches(entry, wanted));
+      if (match) {
+        const id = match.identifier || match.modelKey || match.path || wanted;
+        return {
+          id,
+          contextLength: typeof match.contextLength === "number" ? match.contextLength : undefined,
+          maxContextLength: typeof match.maxContextLength === "number" ? match.maxContextLength : undefined,
+          loaded: true,
+        };
+      }
+      // Not loaded, but still honor the explicit preference if it exists on the server.
+      const ids = await this.probe();
+      if (ids?.some((id) => sameId(id, wanted))) {
+        return { id: wanted, loaded: false };
+      }
+      return { id: wanted, loaded: false };
+    }
+
+    if (loaded && loaded.length > 0) {
+      // Prefer an already-loaded, non-embedding LLM.
+      const entry = loaded[0]!;
+      const id = entry.identifier || entry.modelKey || entry.path;
+      if (id) {
+        return {
+          id,
+          contextLength: typeof entry.contextLength === "number" ? entry.contextLength : undefined,
+          maxContextLength: typeof entry.maxContextLength === "number" ? entry.maxContextLength : undefined,
+          loaded: true,
+        };
+      }
+    }
+
+    const ids = await this.probe();
+    if (!ids || ids.length === 0) return undefined;
+    // Skip obvious embedding models when auto-picking.
+    const pick = ids.find((id) => !/embed/i.test(id)) ?? ids[0];
+    return pick ? { id: pick, loaded: false } : undefined;
   }
 
   async isReady(model = this.opts.model): Promise<boolean> {
