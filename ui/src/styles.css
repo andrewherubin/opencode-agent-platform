@@ -115,3 +115,11 @@ pre { margin:0; white-space:pre-wrap; word-break:break-word; font-family: ui-mon
 .small { font-size: 12px; }
 .brandRow { display:flex; align-items:center; gap:10px; }
 .brandLogo { width:30px; height:30px; border-radius:8px; }
+.md { line-height: 1.6; font-size: 13px; }
+.md h1, .md h2, .md h3 { margin: 12px 0 6px; }
+.md p { margin: 6px 0; }
+.md pre { background:#08101f; border:1px solid #223055; border-radius:8px; padding:10px; overflow:auto; }
+.md code { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; }
+.md ul, .md ol { padding-left: 20px; }
+.md a { color: var(--accent); }
+.mdWrap { max-height: 400px; overflow: auto; }

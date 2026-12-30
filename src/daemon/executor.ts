@@ -31,6 +31,7 @@ export interface ExecutorOptions {
     projectPath: string;
     agent?: string;
     model?: string;
+    sessionID?: string;
     taskID?: string;
     timeoutMs?: number;
     logger?: Logger;
@@ -76,6 +77,7 @@ export class Executor {
     projectPath: string;
     agent?: string;
     model?: string;
+    sessionID?: string;
     taskID?: string;
     timeoutMs?: number;
     logger?: Logger;
@@ -223,11 +225,17 @@ export class Executor {
       });
       const taskStartedAt = Date.now();
 
+      const policy = parseJsonObject(full?.policy);
+      const ocSessionID =
+        typeof policy?.sessionID === "string" && policy.sessionID.trim()
+          ? policy.sessionID.trim()
+          : task.id;
       const result = await this.runner({
         prompt,
         projectPath: effectiveProjectPath,
         agent: task.agent ?? this.agent,
         model: this.model,
+        sessionID: ocSessionID,
         taskID: task.id,
         timeoutMs: this.timeoutMs,
         logger: this.logger.child("opencode"),

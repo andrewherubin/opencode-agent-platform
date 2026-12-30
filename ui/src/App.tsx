@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { marked } from "marked";
 import { LogsPage } from "./LogsPage";
 
 type Page = "run" | "projects" | "agents" | "metrics" | "alerts" | "logs" | "settings";
@@ -545,18 +546,39 @@ function AgentsPage({tasks, selectedTaskId, setSelectedTaskId, taskDetail, taskT
     }
   }
 
+  const [followup, setFollowup] = useState("");
+  const [followupBusy, setFollowupBusy] = useState(false);
+  const [followupMsg, setFollowupMsg] = useState<{kind:"ok"|"error"; text:string} | null>(null);
+  useEffect(() => { setFollowup(""); setFollowupMsg(null); }, [selectedTaskId]);
+
+  async function sendFollowup(e: React.FormEvent) {
+    e.preventDefault();
+    if (!taskDetail?.id || !followup.trim()) return;
+    setFollowupBusy(true); setFollowupMsg(null);
+    try {
+      await postJson(`/api/tasks/${taskDetail.id}/followup`, { prompt: followup.trim() });
+      setFollowupMsg({ kind: "ok", text: "Follow-up queued." });
+      setFollowup("");
+      await refresh();
+    } catch (err) {
+      setFollowupMsg({ kind: "error", text: String(err) });
+    } finally {
+      setFollowupBusy(false);
+    }
+  }
+
   return (
     <div className="grid two">
       <div className="card">
-        <div className="cardHeader"><div><h2 className="cardTitle">Agent tree</h2><p className="cardSub">Root tasks with their subagent work nested underneath.</p></div></div>
+        <div className="cardHeader"><div><h2 className="cardTitle">Sessions</h2><p className="cardSub">Root tasks and their subagent work. Select one to view its conversation.</p></div></div>
         {tasks.length === 0 && <div className="empty">No tasks.</div>}
         {tasks.length > 0 && <TaskTree nodes={roots} allTasks={tasks} depth={0} selectedTaskId={selectedTaskId} onSelect={setSelectedTaskId} />}
       </div>
-      <div className="card">
-        <div className="cardHeader"><div><h2 className="cardTitle">Task detail</h2><p className="cardSub">Inspect a run and its subtasks.</p></div></div>
+      <div className="card" style={{display:"flex", flexDirection:"column", minHeight:0}}>
+        <div className="cardHeader"><div><h2 className="cardTitle">Conversation</h2><p className="cardSub">Live activity, result, and follow-ups.</p></div></div>
         {!taskDetail && <div className="empty">Select a task to inspect.</div>}
         {taskDetail && (
-          <div className="list">
+          <div className="list" style={{flex:1, minHeight:0}}>
             <div className="listItem">
               <div className="listTop">
                 <div className="listTitle">{taskDetail.title || taskDetail.goal}</div>
@@ -569,10 +591,11 @@ function AgentsPage({tasks, selectedTaskId, setSelectedTaskId, taskDetail, taskT
               <div className="listMeta mono">ID: {taskDetail.id}</div>
               {cancelMsg && <div className={`msg ${cancelMsg.kind}`}>{cancelMsg.text}</div>}
             </div>
+
             <div>
               <div className="statLabel" style={{marginBottom:8}}>Live activity {isActive && <span className="pill running" style={{marginLeft:8}}>working…</span>}</div>
-              {isActive && <div className="listMeta" style={{marginBottom:8}}>Elapsed: {fmtDuration(Date.now() - (taskDetail.started_at || taskDetail.created_at || Date.now()))}. The agent is running in the background; output streams below.</div>}
-              <div className="list">
+              {isActive && <div className="listMeta" style={{marginBottom:8}}>Elapsed: {fmtDuration(Date.now() - (taskDetail.started_at || taskDetail.created_at || Date.now()))}. Output streams below.</div>}
+              <div className="list" style={{maxHeight:260, overflow:"auto"}}>
                 {progress.length === 0 && <div className="muted">{isActive ? "Waiting for first event from the agent…" : "No progress events."}</div>}
                 {progress.slice(-40).map((p:any, i:number)=>(
                   <div key={i} className="listItem">
@@ -591,14 +614,49 @@ function AgentsPage({tasks, selectedTaskId, setSelectedTaskId, taskDetail, taskT
                 ))}
               </div>
             </div>
-            {life.length > 0 && <div><div className="statLabel" style={{marginBottom:8}}>Lifecycle</div><div className="list">{life.map((e:any)=>(<div key={e.id} className="listItem"><div className="listTop"><div className="listTitle">{e.type}</div><span className="muted small">{new Date(e.created_at).toLocaleTimeString()}</span></div></div>))}</div></div>}
-            <div><div className="statLabel" style={{marginBottom:8}}>Subtasks</div><div className="list">{taskTree.length <= 1 && <div className="muted">No subtasks.</div>}{taskTree.filter((t:Task)=>t.id !== taskDetail.id).map((t:Task)=>(<div key={t.id} className="listItem"><div className="listTop"><div className="listTitle">{t.title || t.goal}</div><span className={pillClass(t.status)}>{t.status}</span></div><div className="listMeta">{t.agent || "agent"} · {shortId(t.id)}</div></div>))}</div></div>
-            <div><div className="statLabel" style={{marginBottom:8}}>Result</div><div className="listItem"><pre>{renderResult(taskDetail.result)}</pre></div></div>
+
+            {life.length > 0 && <div><div className="statLabel" style={{marginBottom:8}}>Lifecycle</div><div className="list" style={{maxHeight:120, overflow:"auto"}}>{life.map((e:any)=>(<div key={e.id} className="listItem"><div className="listTop"><div className="listTitle">{e.type}</div><span className="muted small">{new Date(e.created_at).toLocaleTimeString()}</span></div></div>))}</div></div>}
+
+            <div>
+              <div className="statLabel" style={{marginBottom:8}}>Subtasks</div>
+              <div className="list" style={{maxHeight:160, overflow:"auto"}}>
+                {taskTree.length <= 1 && <div className="muted">No subtasks.</div>}
+                {taskTree.filter((t:Task)=>t.id !== taskDetail.id).map((t:Task)=>(
+                  <button type="button" className="listItem" key={t.id} onClick={()=>setSelectedTaskId(t.id)} style={{cursor:"pointer", textAlign:"left", width:"100%", borderColor: selectedTaskId===t.id ? "#4b6ab0" : undefined}}>
+                    <div className="listTop"><div className="listTitle">{t.title || t.goal}</div><span className={pillClass(t.status)}>{t.status}</span></div>
+                    <div className="listMeta">{t.agent || "agent"} · {shortId(t.id)}</div>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <div className="statLabel" style={{marginBottom:8}}>Result</div>
+              <div className="listItem mdWrap"><Markdown text={renderResult(taskDetail.result)} /></div>
+            </div>
+
+            <div className="listItem">
+              <div className="statLabel" style={{marginBottom:8}}>Follow up</div>
+              <form onSubmit={sendFollowup} className="formGrid">
+                <div className="full"><textarea value={followup} onChange={e=>setFollowup(e.target.value)} placeholder="Send a follow-up message to this agent…" style={{minHeight:80}} /></div>
+                <div className="full" style={{display:"flex", gap:8, alignItems:"center"}}>
+                  <button className="btn primary" type="submit" disabled={followupBusy || !followup.trim()}>{followupBusy ? "Sending…" : "Send follow-up"}</button>
+                  {followupMsg && <span className={`msg ${followupMsg.kind}`}>{followupMsg.text}</span>}
+                </div>
+              </form>
+            </div>
           </div>
         )}
       </div>
     </div>
   );
+}
+
+function Markdown({ text }: { text: string }) {
+  const html = useMemo(() => {
+    try { return marked.parse(text || "", { async: false }) as string; } catch { return text || ""; }
+  }, [text]);
+  return <div className="md" dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
 function LineChart({points, valueKey, label}: {points: DayPoint[]; valueKey: keyof DayPoint; label: string}) {

@@ -12,6 +12,8 @@ export interface OpencodeRunInput {
   path?: string;
   agent?: string;
   model?: string;
+  /** OpenCode session ID to run in (continues an existing session when it exists). */
+  sessionID?: string;
   /** Platform task ID, exported so the plugin can avoid tracking the same prompt twice. */
   taskID?: string;
   timeoutMs?: number;
@@ -84,6 +86,7 @@ export async function runOpencode(input: OpencodeRunInput): Promise<OpencodeRunR
   const args: string[] = ["run", "--standalone", "--auto", "--format", format];
   if (input.agent) args.push("--agent", input.agent);
   if (input.model) args.push("--model", input.model);
+  if (input.sessionID) args.push("--session", input.sessionID);
   args.push(input.prompt);
 
   const timeoutMs = input.timeoutMs ?? input.timeout ?? Number(process.env.QUARTERDECK_TASK_TIMEOUT_MS ?? 1800000);
