@@ -104,7 +104,7 @@ export async function handleExtendedRoutes(
     const rows = db.prepare("SELECT id, name, path FROM projects ORDER BY updated_at DESC").all() as Array<{ id: string; name: string; path: string }>;
     const items = rows.map((project) => ({
       project: { id: project.id, name: project.name, path: project.path },
-      result: syncProjectGit(project.path),
+      result: syncProjectGit(project.path, db),
     }));
     sendJson(res, 200, { ok: true, items });
     return true;
@@ -279,7 +279,7 @@ export async function handleExtendedRoutes(
       return true;
     }
     if (action === "git-sync" && method === "POST") {
-      const result = syncProjectGit(project.path);
+      const result = syncProjectGit(project.path, db);
       const detail = getProjectDetail(db, projectID);
       sendJson(res, 200, { ok: result.errors.length === 0, result, detail });
       return true;

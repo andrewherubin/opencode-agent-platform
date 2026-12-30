@@ -3,7 +3,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { createTaskWorktree, syncProjectGit } from "../../../src/daemon/git-worktree-service.js";
+import { openDatabase } from "../../../src/daemon/db.js";
+import { createTask, updateTaskStatus } from "../../../src/daemon/task-service.js";
+import { createTaskWorktree, listWorktrees, syncProjectGit } from "../../../src/daemon/git-worktree-service.js";
 
 function git(cwd: string, args: string[]): string {
   return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -152,6 +154,25 @@ describe("git-worktree-service", () => {
     expect(branches).toContain("main");
     expect(branches).toContain("feature/unmerged");
     expect(branches).not.toContain("feature/merged");
+  });
+
+  it("prunes stale task worktrees but keeps active ones", { timeout: 30000 }, () => {
+    const db = openDatabase(":memory:");
+    const repo = makeRepo();
+    const task = createTask(db, { projectPath: repo, goal: "prune me" });
+
+    createTaskWorktree(repo, task.id, task.title);
+
+    // Active task -> worktree is kept.
+    const kept = syncProjectGit(repo, db);
+    expect(kept.prunedWorktrees).toHaveLength(0);
+    expect(listWorktrees(repo).some((w) => w.branch?.startsWith("task/"))).toBe(true);
+
+    // Completed task -> worktree is stale and pruned.
+    updateTaskStatus(db, task.id, "completed");
+    const pruned = syncProjectGit(repo, db);
+    expect(pruned.prunedWorktrees).toHaveLength(1);
+    expect(listWorktrees(repo).some((w) => w.branch?.startsWith("task/"))).toBe(false);
   });
 
   it("does not fast-forward a dirty default branch", { timeout: 30000 }, () => {

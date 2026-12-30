@@ -314,6 +314,9 @@ function ProjectsPage({projects, refresh, onSelect}: {projects: Project[]; refre
         if (Array.isArray(result.mergedLocalBranchesDeleted) && result.mergedLocalBranchesDeleted.length > 0) {
           parts.push(`deleted merged branches: ${result.mergedLocalBranchesDeleted.join(", ")}`);
         }
+        if (Array.isArray(result.prunedWorktrees) && result.prunedWorktrees.length > 0) {
+          parts.push(`removed ${result.prunedWorktrees.length} stale worktree(s)`);
+        }
         if (Array.isArray(result.errors) && result.errors.length > 0) parts.push(`errors: ${result.errors.join("; ")}`);
         setMsg({ kind: result.errors?.length ? "error" : "ok", text: parts.join(" · ") || "Git sync complete." });
       } else {
@@ -692,10 +695,25 @@ function AgentsPage({tasks, selectedTaskId, setSelectedTaskId, taskDetail, taskT
 }
 
 function Markdown({ text }: { text: string }) {
+  const ref = useRef<HTMLDivElement | null>(null);
   const html = useMemo(() => {
     try { return marked.parse(text || "", { async: false }) as string; } catch { return text || ""; }
   }, [text]);
-  return <div className="md" dangerouslySetInnerHTML={{ __html: html }} />;
+
+  // Open external links (e.g. PR URLs) in a new tab/system browser so the
+  // Quarterdeck dashboard is never navigated away from.
+  useEffect(() => {
+    const node = ref.current;
+    if (!node) return;
+    for (const a of Array.from(node.querySelectorAll<HTMLAnchorElement>("a[href]"))) {
+      if (/^https?:\/\//i.test(a.getAttribute("href") ?? "")) {
+        a.target = "_blank";
+        a.rel = "noopener noreferrer";
+      }
+    }
+  }, [html]);
+
+  return <div className="md" ref={ref} dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
 function LineChart({points, valueKey, label}: {points: DayPoint[]; valueKey: keyof DayPoint; label: string}) {

@@ -88,6 +88,7 @@ export class Executor {
     onEvent?: (event: unknown, raw: string) => void;
   }) => Promise<RunResult>;
   private running = 0;
+  private inflight = new Set<Promise<void>>();
   private stopped = false;
   private loopPromise: Promise<void> | null = null;
 
@@ -131,7 +132,6 @@ export class Executor {
   async tick(): Promise<void> {
     if (this.running >= this.maxConcurrent) return;
     const tasks = readyTasks(this.db);
-    const promises: Promise<void>[] = [];
     for (const task of tasks) {
       if (this.stopped) return;
       if (this.running >= this.maxConcurrent) break;
@@ -143,13 +143,27 @@ export class Executor {
 
       const projectPath = this.resolveProjectPath(claimed);
 
+      // Launch without awaiting so the poll loop keeps picking up newly queued
+      // tasks (e.g. children delegated by a running orchestrator) while earlier
+      // tasks are still running. `running`/`inflight` gate concurrency.
       this.running += 1;
       const p = this.executeTask(claimed, projectPath).finally(() => {
         this.running = Math.max(0, this.running - 1);
       });
-      promises.push(p);
+      this.inflight.add(p);
+      void p.finally(() => {
+        this.inflight.delete(p);
+      });
     }
-    if (promises.length) await Promise.allSettled(promises);
+  }
+
+  /** Await all currently running tasks (used by tests and callers that need a quiescent executor). */
+  async waitForIdle(): Promise<void> {
+    let snapshot = [...this.inflight];
+    while (snapshot.length > 0) {
+      await Promise.allSettled(snapshot);
+      snapshot = [...this.inflight];
+    }
   }
 
   async executeTask(task: { id: string; title?: string; goal: string; agent: string | null }, projectPath: string): Promise<void> {

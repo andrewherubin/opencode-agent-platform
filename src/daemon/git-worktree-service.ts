@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
+import type { DatabaseSync } from "node:sqlite";
 
 export interface WorktreeInfo {
   projectPath: string;
@@ -39,6 +40,9 @@ export interface GitHygieneResult {
   fastForwardSkipped?: string;
   mergedLocalBranchesDeleted: string[];
   mergedLocalBranchDeleteSkipped: Array<{ branch: string; reason: string }>;
+  prunedWorktrees: string[];
+  prunedWorktreeBranches: string[];
+  worktreePruneSkipped: Array<{ path: string; reason: string }>;
   warnings: string[];
   errors: string[];
 }
@@ -195,12 +199,76 @@ function listMergedLocalBranches(projectPath: string, defaultBranch: string): st
   return Array.from(out);
 }
 
+function activeTaskIDsForProject(db: DatabaseSync, projectPath: string): Set<string> {
+  try {
+    const rows = db
+      .prepare(
+        `SELECT t.id FROM tasks t JOIN projects p ON t.project_id = p.id
+         WHERE p.path = ? AND t.status IN ('queued', 'running', 'waiting', 'blocked')`,
+      )
+      .all(projectPath) as Array<{ id: string }>;
+    return new Set(rows.map((r) => r.id));
+  } catch {
+    return new Set();
+  }
+}
+
+function worktreeHasChanges(worktreePath: string): boolean {
+  const status = git(worktreePath, ["status", "--porcelain"]);
+  if (!status.ok) return false;
+  return status.output.split(/\r?\n/).filter(Boolean).length > 0;
+}
+
+function pruneStaleTaskWorktrees(
+  projectPath: string,
+  activeTaskIDs: ReadonlySet<string>,
+  mergedBranches: ReadonlySet<string>,
+): { pruned: string[]; branches: string[]; skipped: Array<{ path: string; reason: string }> } {
+  const pruned: string[] = [];
+  const branches: string[] = [];
+  const skipped: Array<{ path: string; reason: string }> = [];
+  const worktreeRoot = path.resolve(projectPath, ".quarterdeck", "worktrees");
+
+  for (const entry of listWorktrees(projectPath)) {
+    if (entry.isMain || entry.bare || !entry.path) continue;
+    const resolved = path.resolve(entry.path);
+    if (path.dirname(resolved) !== worktreeRoot) continue; // not a task worktree
+    const taskID = path.basename(resolved);
+    if (!taskID) continue;
+    if (activeTaskIDs.has(taskID)) continue; // still queued/running/blocked
+
+    // Only remove safe-to-lose worktrees: merged work, or a worktree with no
+    // local changes. Preserve unmerged work that still has uncommitted edits.
+    const branchMerged = entry.branch ? mergedBranches.has(entry.branch) : false;
+    if (!branchMerged && worktreeHasChanges(resolved)) {
+      skipped.push({ path: resolved, reason: "unmerged work with local changes" });
+      continue;
+    }
+
+    const remove = git(projectPath, ["worktree", "remove", "--force", resolved]);
+    if (remove.ok) {
+      pruned.push(resolved);
+      if (entry.branch) branches.push(entry.branch);
+    } else {
+      skipped.push({ path: resolved, reason: remove.output || "remove failed" });
+    }
+  }
+
+  // Clean up metadata for worktrees whose directories no longer exist.
+  git(projectPath, ["worktree", "prune"]);
+
+  return { pruned, branches, skipped };
+}
+
 export function inspectGitHygiene(projectPath: string): GitHygieneResult {
   const result: GitHygieneResult = {
     isGit: isGitRepo(projectPath),
     projectPath,
     mergedLocalBranchesDeleted: [],
     mergedLocalBranchDeleteSkipped: [],
+    prunedWorktrees: [],
+    prunedWorktreeBranches: [],
+    worktreePruneSkipped: [],
     warnings: [],
     errors: [],
   };
@@ -231,7 +299,7 @@ export function inspectGitHygiene(projectPath: string): GitHygieneResult {
   return result;
 }
 
-export function syncProjectGit(projectPath: string): GitHygieneResult {
+export function syncProjectGit(projectPath: string, db?: DatabaseSync): GitHygieneResult {
   const result = inspectGitHygiene(projectPath);
   if (!result.isGit) return result;
 
@@ -293,8 +361,19 @@ export function syncProjectGit(projectPath: string): GitHygieneResult {
   }
 
   // Delete merged local branches (safe). Never delete default/current/checked-out.
-  const checkedOut = checkedOutBranches(projectPath);
   const merged = listMergedLocalBranches(projectPath, defaultBranch);
+
+  // Prune stale task worktrees first so their now-checked-out branches can be
+  // deleted below (a branch checked out in a stale worktree otherwise pins it).
+  if (db) {
+    const activeIDs = activeTaskIDsForProject(db, projectPath);
+    const prune = pruneStaleTaskWorktrees(projectPath, activeIDs, new Set(merged));
+    result.prunedWorktrees = prune.pruned;
+    result.prunedWorktreeBranches = prune.branches;
+    result.worktreePruneSkipped = prune.skipped;
+  }
+
+  const checkedOut = checkedOutBranches(projectPath);
   for (const candidate of merged) {
     if (candidate === defaultBranch || candidate === "main" || candidate === "master") continue;
     if (candidate === branch) {
