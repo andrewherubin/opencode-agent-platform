@@ -503,7 +503,11 @@ export class SmartRouter {
     const files: PromptFileLike[] = Array.isArray(prompt.files) ? (prompt.files as PromptFileLike[]) : [];
     const snapshot = await this.safeGetSession(event.sessionID);
     const { isSubagent } = extractSubagentTask(text);
-    const isChild = isSubagent || Boolean(snapshot?.parentID);
+    // A session is only a routed "subagent child" when its prompt carries the
+    // OpenCode subagent preamble. OpenCode's session.parentID is a session-graph
+    // artifact that can be present (or stale) for top-level sessions, and relying
+    // on it alone caused parent orchestrators to be misclassified as subagents.
+    const isChild = isSubagent;
     const agent = snapshot?.agent;
     const analysis = analyzePrompt(text, {
       files,

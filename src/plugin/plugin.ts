@@ -486,7 +486,10 @@ export default Plugin.define({
         if (!rawText.trim()) return;
         const isPrefixedChild = subagentPrefix.test(rawText);
         const text = rawText.replace(subagentPrefix, "").trim() || rawText.trim();
-        const isChild = isPrefixedChild || Boolean(snapshot?.parentID);
+        // Only the subagent preamble authoritatively marks a child session.
+        // session.parentID alone is unreliable and caused parent orchestrators
+        // to be tracked as subagent tasks.
+        const isChild = isPrefixedChild;
         const agent = snapshot?.agent ?? (isChild ? "general" : "orchestrator");
         const parentKey = snapshot?.parentID;
         let parent = isChild && parentKey ? opencodeSessions.get(parentKey) : undefined;
