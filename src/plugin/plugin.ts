@@ -333,6 +333,10 @@ export default Plugin.define({
       const daemonContext = asNumber(daemonSettings?.lmsContextLength);
       if (daemonLocalModel !== undefined) config.localModel = daemonLocalModel;
       if (daemonContext !== undefined) config.lmsContextLength = Math.round(daemonContext);
+      const daemonManualModel = daemonSettings?.manualModel;
+      if (typeof daemonManualModel === "string") {
+        config.manualModel = daemonManualModel.trim() || undefined;
+      }
     } catch {
       // Daemon unavailable; fall back to env-based config.
     }

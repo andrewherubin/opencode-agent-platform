@@ -529,8 +529,35 @@ export class SmartRouter {
     let pool: RankedCandidate[] = [];
     let cooledOnly = false;
     let viaIntent = false;
+    let pinnedReason: string | undefined;
 
-    if (isChild) {
+    // Respect an explicit Quarterdeck manual override (env/settings). Do NOT
+    // treat OpenCode's own session model selection as a pin: OpenCode has no
+    // "auto-route" option, so honoring session.pinnedModel would defeat routing.
+    const pinned = this.config.manualModel;
+    if (pinned) {
+      const candidates = await this.refreshCandidates();
+      const candidate = candidates.find((c) => c.key === pinned || `${c.providerID}/${c.id}` === pinned);
+      const feasible =
+        !!candidate &&
+        this.isEligible(candidate) &&
+        !routing.excluded.has(candidate.key) &&
+        !activeCooldown(this.state, candidate, now) &&
+        (analysis.requiredInputModalities.length === 0 ||
+          analysis.requiredInputModalities.every((m: string) => candidate.inputModalities.includes(m))) &&
+        fitsContext(candidate, analysis.estimatedTokens, analysis.outputReserve);
+      if (feasible && candidate) {
+        chosen = candidate;
+        pinnedReason = "pinned";
+      } else {
+        this.log(
+          `route action=keep-pinned-unavailable model=${String(pinned)} session=${shortSession(event.sessionID)} reason=${candidate ? "not-feasible" : "not-found"}`,
+        );
+        return;
+      }
+    }
+
+    if (!chosen && isChild) {
       const intent = this.findIntent(analysis.taskText, agent, now);
       if (intent) {
         const candidates = await this.refreshCandidates();
@@ -561,7 +588,7 @@ export class SmartRouter {
     const switched = nextKey !== currentKey;
     const cooled = cooledOnly || Boolean(activeCooldown(this.state, chosen, now));
     const action = switched ? (this.config.dryRun ? "plan" : "switch") : "keep";
-    const detail = `kind=${analysis.kind}${isChild ? " child=true" : ""}${viaIntent ? " via=intent" : ""} model=${chosen.key} tier=${chosen.tierLabel}${switched && currentKey ? ` from=${currentKey}` : ""}${cooled ? " cooled=true" : ""}${routing.excluded.size ? ` excluded=${routing.excluded.size}` : ""} session=${shortSession(event.sessionID)} task=${quote(analysis.taskText)}`;
+    const detail = `kind=${analysis.kind}${isChild ? " child=true" : ""}${viaIntent ? " via=intent" : ""}${pinnedReason ? ` via=${pinnedReason}` : ""} model=${chosen.key} tier=${chosen.tierLabel}${switched && currentKey ? ` from=${currentKey}` : ""}${cooled ? " cooled=true" : ""}${routing.excluded.size ? ` excluded=${routing.excluded.size}` : ""} session=${shortSession(event.sessionID)} task=${quote(analysis.taskText)}`;
 
     if (switched && !this.config.dryRun) {
       try {
@@ -802,12 +829,13 @@ export class SmartRouter {
     if (estimated > analysis.estimatedTokens) analysis.estimatedTokens = estimated;
 
     const sessionID = event.sessionID ?? "context";
-    const snapshot = await this.host.getSession?.(sessionID);
     const session = this.ensureSession(sessionID, now, event.agent);
     session.analysis = analysis;
     session.lastSeenAt = now;
 
-    const pinned = snapshot?.pinnedModel ?? this.config.manualModel;
+    // Explicit Quarterdeck manual override only; ignore OpenCode session model
+    // picker selection so auto-routing can work.
+    const pinned = this.config.manualModel;
     let chosen: Candidate | undefined;
     let pool: RankedCandidate[] = [];
     let reason = "context";

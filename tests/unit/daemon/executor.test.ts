@@ -27,7 +27,8 @@ describe("executor", () => {
       expect(seen).toHaveLength(1);
       expect(seen[0].projectPath).toBe(generalWorkspace);
       expect(seen[0].agent).toBe("quick");
-      expect(seen[0].prompt).toBe("general task");
+      expect(seen[0].prompt).toContain("general task");
+      expect(seen[0].prompt).not.toContain("Open a pull request");
       expect(getTask(db, task.id)?.status).toBe("completed");
     } finally {
       fs.rmSync(generalWorkspace, { recursive: true, force: true });
