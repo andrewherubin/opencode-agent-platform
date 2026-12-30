@@ -88,6 +88,30 @@ describe("git-worktree-service", () => {
     git(repo, ["worktree", "remove", "--force", first.worktreePath]);
   });
 
+  it("sanitizes branch names to be git-ref safe", () => {
+    const repo = makeRepo();
+    // Title contains "..", trailing punctuation, spaces, and chars that are invalid in ref names.
+    const info = createTaskWorktree(repo, "9dc6df37-5370-4803-8db3-458438bd5330", "Fix: Got this error.. Task worktree isolation f");
+
+    expect(info.isGit).toBe(true);
+    expect(info.created).toBe(true);
+    expect(info.error).toBeUndefined();
+    expect(info.branch).toMatch(/^task\/9dc6df37-/);
+    expect(info.branch).not.toContain("..");
+    expect(info.branch).not.toMatch(/[~^:?*\[\\\s]/);
+    expect(info.branch).not.toMatch(/\.lock(\/|$)/);
+    expect(info.branch).not.toMatch(/[./-]$/);
+
+    // Git itself should accept the ref name.
+    const check = git(repo, ["check-ref-format", "--branch", info.branch.replace(/^refs\/heads\//, "")]);
+    expect(check).toBe(info.branch);
+
+    const wtBranch = git(info.worktreePath, ["rev-parse", "--abbrev-ref", "HEAD"]);
+    expect(wtBranch).toBe(info.branch);
+
+    git(repo, ["worktree", "remove", "--force", info.worktreePath]);
+  });
+
   it("syncs main safely (ff-only) and prunes merged local branches", { timeout: 30000 }, () => {
     const { repo, other } = makeRepoWithOrigin();
 
