@@ -22,10 +22,11 @@ const VALID_LEVELS: readonly LogLevel[] = ["debug", "info", "warn", "error"];
 
 export function defaultSettings(): PlatformSettings {
   const retentionRaw = Number(process.env.QUARTERDECK_LOG_RETENTION_DAYS ?? 30);
+  const contextRaw = Number(process.env.SMART_ROUTER_LMS_CONTEXT ?? 0);
   return {
     allowPaid: process.env.SMART_ROUTER_ALLOW_PAID !== "0",
     localModel: process.env.SMART_ROUTER_LOCAL_MODEL || "nvidia/nemotron-3-nano-4b",
-    lmsContextLength: Number(process.env.SMART_ROUTER_LMS_CONTEXT ?? 8192) || 8192,
+    lmsContextLength: Number.isFinite(contextRaw) && contextRaw >= 0 ? Math.round(contextRaw) : 0,
     outputReserve: Number(process.env.SMART_ROUTER_OUTPUT_RESERVE ?? 4096) || 4096,
     localFallback: process.env.SMART_ROUTER_LOCAL_FALLBACK !== "0",
     manualModel: process.env.SMART_ROUTER_MANUAL_MODEL || "",

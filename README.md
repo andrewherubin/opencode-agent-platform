@@ -48,7 +48,7 @@ Environment variables (prefix `SMART_ROUTER_` for router settings, `AGENT_PLATFO
 | `AGENT_PLATFORM_DB` | `<home>/platform.db` | SQLite database path |
 | `AGENT_PLATFORM_URL` | `http://127.0.0.1:4097` | Daemon URL used by plugin/CLI |
 | `SMART_ROUTER_LOCAL_MODEL` | *(auto-detect)* | Pin a specific local model (LM Studio). When unset, quarterdeck uses any configured local model from your OpenCode inventory. |
-| `SMART_ROUTER_LMS_CONTEXT` | `8192` | Local model context length |
+| `SMART_ROUTER_LMS_CONTEXT` | `0` (auto) | Local model context length cap for routing/loading; `0` uses the model's reported context |
 | `SMART_ROUTER_ALLOW_PAID` | `true` | Allow paid models |
 | `SMART_ROUTER_MANUAL_MODEL` | (none) | Pin a model for all requests |
 | `QUARTERDECK_LOG_LEVEL` | `info` | Minimum daemon log level (`debug`/`info`/`warn`/`error`) |
