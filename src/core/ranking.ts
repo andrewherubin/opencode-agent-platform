@@ -413,10 +413,17 @@ export function rankCandidates(
   }
 
   const preferLocal = localPreferredFor(analysis);
-  // For non-quick tasks local is a fallback after free and subscription, but still ahead of
-  // metered paid models (local is free).
-  const order = (candidate: Candidate): number =>
-    preferLocal || !candidate.local ? candidate.tier : TIER_SUBSCRIPTION + 0.5;
+  // For non-quick tasks local is a fallback after cloud tiers, but still ahead of metered paid
+  // models (local is free). Free and subscription candidates rank side by side on merit for real
+  // work: routing purely by tier hands demanding tasks to whatever free model is listed first,
+  // which can be a weak model that cannot handle the task. A capable subscription model should
+  // beat a weak free one, while a strong free model still beats a weak subscription one.
+  const order = (candidate: Candidate): number => {
+    if (preferLocal) return candidate.tier;
+    if (candidate.local) return TIER_SUBSCRIPTION + 0.5;
+    if (candidate.tier === TIER_FREE || candidate.tier === TIER_SUBSCRIPTION) return TIER_FREE;
+    return candidate.tier;
+  };
   ranked.sort((a, b) => {
     if (a.cooled !== b.cooled) return a.cooled ? 1 : -1;
     if (a.cooled && b.cooled) {
