@@ -46,25 +46,27 @@ export function getDefaultBranch(projectPath: string): string {
   return current.ok && current.output ? current.output : "main";
 }
 
+function resolveBaseRef(projectPath: string, defaultBranch: string): string {
+  // Best-effort fetch to get an up-to-date remote ref. This does not touch the
+  // main worktree's checked-out branch or working tree (safe even when dirty).
+  git(projectPath, ["fetch", "origin", defaultBranch]);
+
+  const originRef = `origin/${defaultBranch}`;
+  if (git(projectPath, ["rev-parse", "--verify", originRef]).ok) return originRef;
+  if (git(projectPath, ["rev-parse", "--verify", defaultBranch]).ok) return defaultBranch;
+
+  const head = git(projectPath, ["rev-parse", "--verify", "HEAD"]);
+  if (head.ok) return "HEAD";
+  return defaultBranch;
+}
+
 export function prepareMainBranch(projectPath: string): { ok: boolean; reason?: string } {
-  const status = git(projectPath, ["status", "--porcelain"]);
-  if (!status.ok) return { ok: false, reason: status.output };
-  if (status.output.trim()) {
-    return { ok: false, reason: "working_tree_dirty" };
-  }
-  const branch = git(projectPath, ["rev-parse", "--abbrev-ref", "HEAD"]);
-  const defaultBranch = getDefaultBranch(projectPath);
-  if (branch.ok && branch.output && branch.output !== defaultBranch) {
-    const checkout = git(projectPath, ["checkout", defaultBranch]);
-    if (!checkout.ok) return { ok: false, reason: checkout.output };
-  }
-  const fetch = git(projectPath, ["fetch", "origin", defaultBranch]);
-  if (!fetch.ok) {
-    // Fetch failures are non-fatal when offline; proceed with local state.
-  }
-  const merge = git(projectPath, ["merge", "--ff-only", `origin/${defaultBranch}`]);
-  if (!merge.ok && fetch.ok) {
-    return { ok: false, reason: merge.output };
+  // Backwards-compatible export: worktree creation no longer requires the main
+  // worktree to be clean or on the default branch. Keep this as a lightweight
+  // health check so callers/tests that import it still get a sensible answer.
+  const inside = git(projectPath, ["rev-parse", "--is-inside-work-tree"]);
+  if (!inside.ok || inside.output !== "true") {
+    return { ok: false, reason: inside.output || "not_a_git_worktree" };
   }
   return { ok: true };
 }
@@ -105,22 +107,35 @@ export function createTaskWorktree(
   const branch = `task/${taskID.slice(0, 8)}${safeTitle ? `-${safeTitle}` : ""}`;
   const worktreePath = path.join(worktreeRoot, taskID);
 
-  const prepare = prepareMainBranch(projectPath);
-  if (!prepare.ok) {
-    return {
-      projectPath,
-      worktreePath: projectPath,
-      branch: "(main-dirty)",
-      isGit: true,
-      created: false,
-      error: prepare.reason,
-    };
+  // Reuse an existing worktree for this task if one is already registered.
+  const existing = git(projectPath, ["worktree", "list", "--porcelain"]);
+  if (existing.ok) {
+    const blocks = existing.output.split(/\n\n+/);
+    for (const block of blocks) {
+      const wt = block.match(/^worktree\s+(.+)$/m)?.[1]?.trim();
+      if (!wt) continue;
+      if (path.resolve(wt) !== path.resolve(worktreePath)) continue;
+      const br = block.match(/^branch\s+refs\/heads\/(.+)$/m)?.[1]?.trim();
+      return { projectPath, worktreePath, branch: br || branch, isGit: true, created: false };
+    }
   }
 
   const defaultBranch = getDefaultBranch(projectPath);
-  const add = git(projectPath, ["worktree", "add", "-b", branch, worktreePath, defaultBranch]);
+  const baseRef = resolveBaseRef(projectPath, defaultBranch);
+
+  // Create the worktree on a new branch based on the resolved base ref.
+  // Do NOT touch the main worktree (no checkout / no ff-merge) so this works
+  // even when the main working tree is dirty or on a different branch.
+  let add = git(projectPath, ["worktree", "add", "-b", branch, worktreePath, baseRef]);
   if (!add.ok) {
-    // Worktree may already exist from a previous run; reuse it.
+    // If the branch name already exists, attach the worktree to it.
+    const branchExists = git(projectPath, ["rev-parse", "--verify", `refs/heads/${branch}`]).ok;
+    if (branchExists) {
+      add = git(projectPath, ["worktree", "add", worktreePath, branch]);
+    }
+  }
+  if (!add.ok) {
+    // Last-resort reuse check (race / partial previous state).
     const reuse = git(projectPath, ["worktree", "list", "--porcelain"]);
     if (reuse.ok && reuse.output.includes(worktreePath)) {
       return { projectPath, worktreePath, branch, isGit: true, created: false };
