@@ -377,6 +377,78 @@ describe("SmartRouter retry fallback and durable cooldowns", () => {
     expect(host.switches.at(-1)).toMatchObject({ providerID: "mockfree", id: "beta" });
   });
 
+  it("stops retrying instead of looping within an exhausted shared free bucket", async () => {
+    // Two free `opencode` models share the account-wide `opencode:free` bucket, and the
+    // subscription provider is already cooling. When the free-tier quota is hit, falling back
+    // to the other free model would fail again, so the router must halt instead of looping
+    // until the task executor's timeout.
+    const zero = { input: 0, output: 0, cache: { read: 0, write: 0 } };
+    const host = new FakeHost({
+      providers: [
+        { id: "opencode", name: "OpenCode", activation: "enabled", settings: {} },
+        { id: "opencode-go", name: "OpenCode Go", activation: "enabled", settings: {} },
+      ],
+      models: [
+        {
+          id: "flash-a-free",
+          providerID: "opencode",
+          name: "Flash A Free",
+          cost: [{ ...zero }],
+          limit: { context: 200_000, output: 32_000 },
+          capabilities: { tools: true, input: ["text"], output: ["text"] },
+          status: "active",
+          enabled: true,
+        },
+        {
+          id: "flash-b-free",
+          providerID: "opencode",
+          name: "Flash B Free",
+          cost: [{ ...zero }],
+          limit: { context: 200_000, output: 32_000 },
+          capabilities: { tools: true, input: ["text"], output: ["text"] },
+          status: "active",
+          enabled: true,
+        },
+        {
+          id: "pro",
+          providerID: "opencode-go",
+          name: "Pro Subscription",
+          cost: [{ input: 0.3, output: 1.2, cache: { read: 0, write: 0 } }],
+          limit: { context: 1_048_576, output: 32_000 },
+          capabilities: { tools: true, input: ["text"], output: ["text"] },
+          status: "active",
+          enabled: true,
+        },
+      ] as RawModel[],
+    });
+    host.storage.set(STORAGE_KEY, cooldownState({ "provider:opencode-go": { until: NOW + 8 * 3_600_000 } }));
+
+    const router = new SmartRouter(config(), host);
+    await router.init();
+    host.addSession("s1", { providerID: "opencode", id: "flash-a-free" }, { agent: "build" });
+    await sendPrompt(router, host, "s1", "m1", "Fix the TypeScript build error in src/app.ts");
+    expect(host.switches).toHaveLength(0); // already on a free opencode model
+
+    const event = retryEvent({
+      sessionID: "s1",
+      agent: "build",
+      model: { providerID: "opencode", id: "flash-a-free" },
+      error: {
+        status: 429,
+        type: "provider.free-limit",
+        message: "Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models.",
+        retryAfterMs: 4_254_000,
+      },
+      attempt: 2,
+    });
+    await router.onRetry(event);
+
+    expect(router.snapshotState().cooldowns["opencode:free"]).toBeDefined();
+    expect(event.decision).toEqual({ retry: false });
+    expect(host.switches).toHaveLength(0);
+    expect(host.hasLog(/fallback action=halt .*reason=free-tier-exhausted/)).toBe(true);
+  });
+
   it("falls back to a subscription model only after every free model is unavailable", async () => {
     const { host, router } = setup();
 

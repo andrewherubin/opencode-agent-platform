@@ -724,9 +724,27 @@ export class SmartRouter {
       this.log(
         `fallback action=none failed=${failed.key} kind=${assessment.kind} scope=${assessment.scope} error=${quote(assessment.reason)} cooldown=${formatDuration(cooldownMs)} keys=${assessment.keys.join(",")} attempt=${session.attempts}`,
       );
+      // No candidate left to try: surface the provider error instead of retrying
+      // the same doomed model until the request (or an autonomous task) times out.
+      if (event.decision) event.decision = { retry: false };
       return;
     }
     const next = result.chosen.candidate;
+
+    // A shared free tier (opencode:free / openrouter:free) is a single account-wide
+    // bucket. Once it cools, every model in that bucket fails the same way, so
+    // "falling back" to another model in the same exhausted bucket just burns the
+    // retry budget and, for autonomous agents, the executor's task timeout. Stop
+    // retrying and let the quota error surface.
+    const exhaustedFreeBucket = assessment.scope === "opencode-free" || assessment.scope === "openrouter-free";
+    if (exhaustedFreeBucket && candidateCooldownKeys(next).some((key) => assessment.keys.includes(key))) {
+      this.log(
+        `fallback action=halt failed=${failed.key} kind=${assessment.kind} scope=${assessment.scope} error=${quote(assessment.reason)} cooldown=${formatDuration(cooldownMs)} keys=${assessment.keys.join(",")} reason=free-tier-exhausted attempt=${session.attempts} session=${shortSession(event.sessionID)}`,
+      );
+      if (event.decision) event.decision = { retry: false };
+      return;
+    }
+
     const cooled = result.cooledOnly || Boolean(activeCooldown(this.state, next, now));
     const detail = `failed=${failed.key} kind=${assessment.kind} scope=${assessment.scope} error=${quote(assessment.reason)} cooldown=${formatDuration(cooldownMs)} keys=${assessment.keys.join(",")} next=${next.key} tier=${next.tierLabel}${cooled ? " cooled=true" : ""} attempt=${session.attempts} hits=${recorded?.hits ?? 1} session=${shortSession(event.sessionID)}`;
 
