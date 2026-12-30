@@ -19,6 +19,7 @@ import { previousHitsFor, pruneState, recordAssessment, sanitizeState } from "..
 import {
   candidateFromRef,
   emptyState,
+  inferTierLabel,
   modelKey,
   type Candidate,
   type Issue,
@@ -208,6 +209,19 @@ export class SmartRouter {
 
   async init(): Promise<void> {
     await this.ensureStateLoaded();
+  }
+
+  /** Resolve a tier label for a provider/model, using cached inventory when possible. */
+  async resolveTierLabel(providerID: string, modelID: string): Promise<string> {
+    try {
+      await this.refreshCandidates();
+    } catch {
+      // ignore; fall back to heuristic
+    }
+    const key = modelKey(providerID, modelID);
+    const candidate = this.known.get(key);
+    if (candidate) return candidate.tierLabel;
+    return inferTierLabel(providerID, modelID);
   }
 
   snapshotState(): RouterState {

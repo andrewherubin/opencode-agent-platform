@@ -627,40 +627,57 @@ function LineChart({points, valueKey, label}: {points: DayPoint[]; valueKey: key
 }
 
 function MetricsPage({usage, metrics, timeseries}: any) {
+  const overview = metrics?.overview || {};
+  const byCategory = (metrics?.byCategory || []) as any[];
   const byTier = (metrics?.byTier || []) as any[];
   const byModel = (metrics?.byModel || []) as any[];
   const byProject = (metrics?.byProject || []) as any[];
+  const byProvider = (metrics?.byProvider || []) as any[];
   const failuresByKind = (metrics?.failuresByKind || []) as any[];
   const recent = (metrics?.recentDecisions || []) as Decision[];
+  const recentCalls = (metrics?.recentCalls || []) as any[];
   const hourly = (metrics?.hourly || []) as any[];
   const latency = metrics?.latency || {};
-  const maxCalls = Math.max(1, ...byTier.map((t:any)=>Number(t.calls||0)));
+  const maxCat = Math.max(1, ...byCategory.map((t:any)=>Number(t.calls||0)));
   const maxHour = Math.max(1, ...hourly.map((h:any)=>Number(h.calls||0)));
   const maxProject = Math.max(1, ...byProject.map((p:any)=>Number(p.calls||0)));
+  const maxProvider = Math.max(1, ...byProvider.map((p:any)=>Number(p.calls||0)));
+  const catColor = (c: string) => c === "local" || c === "free" ? "green" : c === "paid" ? "amber" : "";
+  const totalCalls = Number(overview.totalCalls ?? usage?.calls ?? 0);
   return (
     <div className="grid" style={{gap:16}}>
       <div className="grid cards">
-        <div className="card"><div className="statLabel">Total calls</div><div className="statValue">{fmtNum(usage?.calls)}</div><div className="statMeta">Failures: {fmtNum(usage?.failures)}</div></div>
-        <div className="card"><div className="statLabel">Tokens in / out</div><div className="statValue">{fmtNum((usage?.inputTokens||0) + (usage?.outputTokens||0))}</div><div className="statMeta">{fmtNum(usage?.inputTokens)} in · {fmtNum(usage?.outputTokens)} out</div></div>
-        <div className="card"><div className="statLabel">Cache / reasoning</div><div className="statValue">{fmtNum(usage?.cacheReadTokens)}</div><div className="statMeta">Reasoning: {fmtNum(usage?.reasoningTokens)}</div></div>
-        <div className="card"><div className="statLabel">Estimated cost</div><div className="statValue">{fmtMoney(usage?.estimatedCost)}</div><div className="statMeta">Reported: {fmtMoney(usage?.reportedCost)}</div></div>
+        <div className="card"><div className="statLabel">Total calls</div><div className="statValue">{fmtNum(totalCalls)}</div><div className="statMeta">Failures: {fmtNum(overview.failures ?? usage?.failures)} ({totalCalls > 0 ? Math.round((Number(overview.failures ?? usage?.failures ?? 0)/totalCalls)*100) : 0}%)</div></div>
+        <div className="card"><div className="statLabel">Tokens in / out</div><div className="statValue">{fmtNum((usage?.inputTokens||0) + (usage?.outputTokens||0))}</div><div className="statMeta">{fmtNum(usage?.inputTokens)} in � {fmtNum(usage?.outputTokens)} out</div></div>
+        <div className="card"><div className="statLabel">Cache hit rate</div><div className="statValue">{Math.round((overview.cacheHitRate ?? 0)*100)}%</div><div className="statMeta">Cache read: {fmtNum(overview.cacheReadTokens ?? usage?.cacheReadTokens)} tok</div></div>
+        <div className="card"><div className="statLabel">Success rate</div><div className="statValue">{Math.round((overview.successRate ?? 0)*100)}%</div><div className="statMeta">Estimated cost: {fmtMoney(overview.estimatedCost ?? usage?.estimatedCost)}</div></div>
+        <div className="card"><div className="statLabel">Estimated cost</div><div className="statValue">{fmtMoney(overview.estimatedCost ?? usage?.estimatedCost)}</div><div className="statMeta">Reported: {fmtMoney(overview.reportedCost ?? usage?.reportedCost)}</div></div>
+        <div className="card"><div className="statLabel">Latency</div><div className="statValue">{fmtDuration(latency.avg)}</div><div className="statMeta">p50 {fmtDuration(latency.p50)} � p95 {fmtDuration(latency.p95)}</div></div>
       </div>
 
       <div className="card">
-        <div className="cardHeader"><div><h2 className="cardTitle">7-day usage</h2><p className="cardSub">Calls and tokens over time.</p></div><div className="meta">Latency avg {fmtDuration(latency.avg)} · p50 {fmtDuration(latency.p50)} · p95 {fmtDuration(latency.p95)}</div></div>
+        <div className="cardHeader"><div><h2 className="cardTitle">7-day usage</h2><p className="cardSub">Calls, tokens, and cost over time.</p></div><div className="meta">Latency avg {fmtDuration(latency.avg)} � p50 {fmtDuration(latency.p50)} � p95 {fmtDuration(latency.p95)}</div></div>
         <div className="grid twoEven">
           <LineChart points={timeseries} valueKey="calls" label="Calls per day" />
           <LineChart points={timeseries} valueKey="tokens" label="Tokens per day" />
+        </div>
+        <div style={{marginTop:12}}>
+          <LineChart points={timeseries} valueKey="cost" label="Estimated cost per day" />
         </div>
       </div>
 
       <div className="grid twoEven">
         <div className="card">
-          <div className="cardHeader"><div><h2 className="cardTitle">Calls by tier</h2><p className="cardSub">How work is being routed.</p></div></div>
+          <div className="cardHeader"><div><h2 className="cardTitle">Calls by category</h2><p className="cardSub">Paid vs free vs subscription vs local.</p></div></div>
           <div className="barChart">
-            {byTier.length === 0 && <div className="empty">No routing data yet.</div>}
-            {byTier.map((t:any)=>(<div className="barRow" key={String(t.tier)}><div className="barLabel"><span className={pillClass(t.tier)}>{t.tier || "unknown"}</span></div><div className="barTrack"><div className={`barFill ${t.tier==="local"||t.tier==="free"?"green":t.tier==="paid"?"amber":""}`} style={{width:`${(Number(t.calls||0)/maxCalls)*100}%`}}></div></div><div className="barValue">{fmtNum(t.calls)}</div></div>))}
+            {byCategory.length === 0 && <div className="empty">No routing data yet.</div>}
+            {byCategory.map((t:any)=>(<div className="barRow" key={String(t.category)}><div className="barLabel"><span className={pillClass(t.category)}>{t.category || "unknown"}</span></div><div className="barTrack"><div className={`barFill ${catColor(t.category)}`} style={{width:`${(Number(t.calls||0)/maxCat)*100}%`}}></div></div><div className="barValue">{fmtNum(t.calls)} ({Math.round(Number(t.share||0)*100)}%)</div></div>))}
           </div>
+          {byCategory.length > 0 && (
+            <div className="listMeta" style={{marginTop:8}}>
+              {byCategory.map((c:any)=>`${c.category}: ${fmtMoney(c.estimatedCost)}`).join(" � ")}
+            </div>
+          )}
         </div>
         <div className="card">
           <div className="cardHeader"><div><h2 className="cardTitle">Activity (24h)</h2><p className="cardSub">Calls per hour.</p></div></div>
@@ -673,17 +690,34 @@ function MetricsPage({usage, metrics, timeseries}: any) {
 
       <div className="grid twoEven">
         <div className="card">
+          <div className="cardHeader"><div><h2 className="cardTitle">Calls by tier (detail)</h2><p className="cardSub">Raw tier labels as recorded.</p></div></div>
+          <div className="barChart">
+            {byTier.length === 0 && <div className="empty">No routing data yet.</div>}
+            {byTier.map((t:any)=>(<div className="barRow" key={String(t.tier)}><div className="barLabel"><span className={pillClass(t.tier)}>{t.tier || "unknown"}</span></div><div className="barTrack"><div className="barFill" style={{width:`${(Number(t.calls||0)/Math.max(1,...byTier.map((x:any)=>Number(x.calls||0))))*100}%`}}></div></div><div className="barValue">{fmtNum(t.calls)}</div></div>))}
+          </div>
+        </div>
+        <div className="card">
+          <div className="cardHeader"><div><h2 className="cardTitle">By provider</h2><p className="cardSub">Volume and spend per provider.</p></div></div>
+          <div className="barChart">
+            {byProvider.length === 0 && <div className="empty">No provider data.</div>}
+            {byProvider.map((p:any, i:number)=>(<div className="barRow" key={i}><div className="barLabel">{p.provider || "unknown"}</div><div className="barTrack"><div className="barFill green" style={{width:`${(Number(p.calls||0)/maxProvider)*100}%`}}></div></div><div className="barValue">{fmtNum(p.calls)} � {fmtMoney(p.estimatedCost)}</div></div>))}
+          </div>
+        </div>
+      </div>
+
+      <div className="grid twoEven">
+        <div className="card">
           <div className="cardHeader"><div><h2 className="cardTitle">Model performance</h2><p className="cardSub">Success, latency, and volume.</p></div></div>
-          <div className="tableWrap"><table><thead><tr><th>Model</th><th>Tier</th><th>Calls</th><th>Success</th><th>Avg latency</th><th>Tokens</th></tr></thead><tbody>
-            {byModel.length===0 && <tr><td colSpan={6} className="muted">No model data.</td></tr>}
-            {byModel.map((m:any, i:number)=>(<tr key={i}><td className="mono">{m.provider_id}/{m.model_id}</td><td><span className={pillClass(m.tier)}>{m.tier}</span></td><td>{fmtNum(m.calls)}</td><td>{fmtNum(m.successes)}/{fmtNum(m.failures)} fail</td><td>{fmtDuration(m.avgLatencyMs)}</td><td>{fmtNum(m.totalTokens)}</td></tr>))}
+          <div className="tableWrap"><table><thead><tr><th>Model</th><th>Tier</th><th>Calls</th><th>Success</th><th>Avg latency</th><th>Tokens</th><th>Cost</th></tr></thead><tbody>
+            {byModel.length===0 && <tr><td colSpan={7} className="muted">No model data.</td></tr>}
+            {byModel.map((m:any, i:number)=>(<tr key={i}><td className="mono">{m.provider_id}/{m.model_id}</td><td><span className={pillClass(m.tier)}>{m.tier}</span></td><td>{fmtNum(m.calls)}</td><td>{fmtNum(m.successes)}/{fmtNum(m.calls)} ({m.calls?Math.round((Number(m.successes||0)/Number(m.calls))*100):0}%)</td><td>{fmtDuration(m.avgLatencyMs)}</td><td>{fmtNum(m.totalTokens)}</td><td>{fmtMoney(m.estimatedCost)}</td></tr>))}
           </tbody></table></div>
         </div>
         <div className="card">
           <div className="cardHeader"><div><h2 className="cardTitle">By project</h2><p className="cardSub">Spend and volume per project.</p></div></div>
           <div className="barChart">
             {byProject.length === 0 && <div className="empty">No project usage data.</div>}
-            {byProject.map((p:any, i:number)=>(<div className="barRow" key={i}><div className="barLabel">{p.project || "unassigned"}</div><div className="barTrack"><div className="barFill green" style={{width:`${(Number(p.calls||0)/maxProject)*100}%`}}></div></div><div className="barValue">{fmtNum(p.calls)}</div></div>))}
+            {byProject.map((p:any, i:number)=>(<div className="barRow" key={i}><div className="barLabel">{p.project || "unassigned"}</div><div className="barTrack"><div className="barFill green" style={{width:`${(Number(p.calls||0)/maxProject)*100}%`}}></div></div><div className="barValue">{fmtNum(p.calls)} � {fmtMoney(p.estimatedCost)}</div></div>))}
           </div>
         </div>
       </div>
@@ -693,7 +727,7 @@ function MetricsPage({usage, metrics, timeseries}: any) {
           <div className="cardHeader"><div><h2 className="cardTitle">Recent routing decisions</h2><p className="cardSub">Why Quarterdeck chose a model.</p></div></div>
           <div className="list">
             {recent.length===0 && <div className="empty">No decisions yet.</div>}
-            {recent.slice(0,12).map((d:Decision)=>(<div className="listItem" key={d.id}><div className="listTop"><div className="listTitle mono">{d.chosen_provider}/{d.chosen_model}</div><span className={pillClass(d.chosen_tier)}>{d.chosen_tier}</span></div><div className="listMeta">{d.reason || "—"} · {d.request_kind || "request"} · {fmtNum(d.estimated_input_tokens)} tok · {fmtTime(d.created_at)}</div></div>))}
+            {recent.slice(0,12).map((d:Decision)=>(<div className="listItem" key={d.id}><div className="listTop"><div className="listTitle mono">{d.chosen_provider}/{d.chosen_model}</div><span className={pillClass(d.chosen_tier)}>{d.chosen_tier}</span></div><div className="listMeta">{d.reason || "-"} � {d.request_kind || "request"} � {fmtNum(d.estimated_input_tokens)} tok � {fmtTime(d.created_at)}</div></div>))}
           </div>
         </div>
         <div className="card">
@@ -703,6 +737,14 @@ function MetricsPage({usage, metrics, timeseries}: any) {
             {failuresByKind.map((f:any, i:number)=>(<div className="barRow" key={i}><div className="barLabel">{f.kind}</div><div className="barTrack"><div className="barFill amber" style={{width:`${(Number(f.count||0)/Math.max(1,...failuresByKind.map((x:any)=>Number(x.count||0))))*100}%`}}></div></div><div className="barValue">{fmtNum(f.count)}</div></div>))}
           </div>
         </div>
+      </div>
+
+      <div className="card">
+        <div className="cardHeader"><div><h2 className="cardTitle">Recent calls</h2><p className="cardSub">Latest model calls recorded.</p></div></div>
+        <div className="tableWrap"><table><thead><tr><th>Time</th><th>Provider/Model</th><th>Tier</th><th>Status</th><th>Tokens</th><th>Cost</th><th>Latency</th></tr></thead><tbody>
+          {recentCalls.length===0 && <tr><td colSpan={7} className="muted">No calls recorded.</td></tr>}
+          {recentCalls.slice(0,20).map((c:any, i:number)=>(<tr key={i}><td className="mono small">{fmtTime(c.started_at)}</td><td className="mono">{c.provider_id}/{c.model_id}</td><td><span className={pillClass(c.tier)}>{c.tier}</span></td><td><span className={pillClass(c.status === "ok" ? "completed" : "failed")}>{c.status}</span></td><td>{fmtNum((c.input_tokens||0)+(c.output_tokens||0))}</td><td>{fmtMoney(c.estimated_cost)}</td><td>{fmtDuration(c.latency_ms)}</td></tr>))}
+        </tbody></table></div>
       </div>
     </div>
   );

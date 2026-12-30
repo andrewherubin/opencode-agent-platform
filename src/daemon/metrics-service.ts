@@ -1,5 +1,14 @@
 import type { DatabaseSync } from "node:sqlite";
 
+function coarseTier(tier: unknown): string {
+  const t = String(tier ?? "").toLowerCase();
+  if (t === "local") return "local";
+  if (t.startsWith("free:")) return "free";
+  if (t.startsWith("subscription")) return "subscription";
+  if (t === "paid") return "paid";
+  return "other";
+}
+
 export function overviewMetrics(db: DatabaseSync) {
   const byTier = db.prepare(`
     SELECT tier, COUNT(*) as calls,
@@ -7,7 +16,7 @@ export function overviewMetrics(db: DatabaseSync) {
       SUM(output_tokens) as outputTokens,
       SUM(cache_read_tokens) as cacheReadTokens,
       SUM(estimated_cost) as estimatedCost,
-      SUM(reported_cost) as reportedCost,
+      COALESCE(SUM(reported_cost),0) as reportedCost,
       SUM(CASE WHEN status <> 'ok' THEN 1 ELSE 0 END) as failures
     FROM model_calls GROUP BY tier ORDER BY calls DESC`).all();
 
@@ -17,6 +26,33 @@ export function overviewMetrics(db: DatabaseSync) {
     calls: Number(t.calls ?? 0),
     share: totalFromTier > 0 ? Number(t.calls ?? 0) / totalFromTier : 0,
   }));
+
+  // Aggregate into coarse paid/free/subscription/local categories.
+  const categoryMap = new Map<string, { category: string; calls: number; inputTokens: number; outputTokens: number; cacheReadTokens: number; estimatedCost: number; reportedCost: number; failures: number }>();
+  for (const t of byTier as Array<Record<string, unknown>>) {
+    const cat = coarseTier(t.tier);
+    const prev = categoryMap.get(cat) ?? { category: cat, calls: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, estimatedCost: 0, reportedCost: 0, failures: 0 };
+    prev.calls += Number(t.calls ?? 0);
+    prev.inputTokens += Number(t.inputTokens ?? 0);
+    prev.outputTokens += Number(t.outputTokens ?? 0);
+    prev.cacheReadTokens += Number(t.cacheReadTokens ?? 0);
+    prev.estimatedCost += Number(t.estimatedCost ?? 0);
+    prev.reportedCost += Number(t.reportedCost ?? 0);
+    prev.failures += Number(t.failures ?? 0);
+    categoryMap.set(cat, prev);
+  }
+  const byCategory = [...categoryMap.values()].sort((a, b) => b.calls - a.calls);
+  const totalCategoryCalls = byCategory.reduce((a, r) => a + r.calls, 0);
+  const categoryShare = byCategory.map((c) => ({ ...c, share: totalCategoryCalls > 0 ? c.calls / totalCategoryCalls : 0 }));
+
+  const byProvider = db.prepare(`
+    SELECT provider_id as provider, COUNT(*) as calls,
+      SUM(input_tokens + output_tokens) as totalTokens,
+      SUM(estimated_cost) as estimatedCost,
+      COALESCE(SUM(reported_cost),0) as reportedCost,
+      SUM(CASE WHEN status <> 'ok' THEN 1 ELSE 0 END) as failures,
+      SUM(cache_read_tokens) as cacheReadTokens
+    FROM model_calls GROUP BY provider_id ORDER BY calls DESC`).all();
 
   const byModel = db.prepare(`
     SELECT provider_id, model_id, tier, COUNT(*) as calls,
@@ -80,18 +116,43 @@ export function overviewMetrics(db: DatabaseSync) {
     WHERE started_at > ?
     GROUP BY hour ORDER BY hour ASC`).all(Date.now() - 24 * 60 * 60 * 1000);
 
+  const totals = db.prepare(`
+    SELECT COUNT(*) as calls,
+      COALESCE(SUM(input_tokens + output_tokens),0) as totalTokens,
+      COALESCE(SUM(estimated_cost),0) as estimatedCost,
+      COALESCE(SUM(reported_cost),0) as reportedCost,
+      COALESCE(SUM(cache_read_tokens),0) as cacheReadTokens,
+      COALESCE(SUM(CASE WHEN status <> 'ok' THEN 1 ELSE 0 END),0) as failures
+    FROM model_calls`).get() as Record<string, unknown>;
+
+  const totalCalls = Number(totals.calls ?? 0);
+  const totalFailures = Number(totals.failures ?? 0);
+  const overview = {
+    totalCalls,
+    totalTokens: Number(totals.totalTokens ?? 0),
+    estimatedCost: Number(totals.estimatedCost ?? 0),
+    reportedCost: Number(totals.reportedCost ?? 0),
+    cacheReadTokens: Number(totals.cacheReadTokens ?? 0),
+    failures: totalFailures,
+    successRate: totalCalls > 0 ? (totalCalls - totalFailures) / totalCalls : 0,
+    cacheHitRate: Number(totals.totalTokens ?? 0) > 0 ? Number(totals.cacheReadTokens ?? 0) / Number(totals.totalTokens ?? 0) : 0,
+  };
+
   return {
     byTier,
     tierShare,
+    byCategory: categoryShare,
     byModel,
     byAgent,
     byProject,
+    byProvider,
     failuresByKind,
     latency,
     daily,
     recentDecisions,
     recentCalls,
     hourly,
+    overview,
   };
 }
 
