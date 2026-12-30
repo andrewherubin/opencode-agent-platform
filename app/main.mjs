@@ -167,11 +167,16 @@ function logChildOutput(level, event, chunk) {
 
 const PORT = Number(process.env.AGENT_PLATFORM_PORT ?? 4097);
 const BASE_URL = `http://127.0.0.1:${PORT}`;
+const MAX_DAEMON_RESTARTS = 2;
+const STARTUP_HTML =
+  "<!doctype html><html><body style=\"font-family:system-ui;background:#0b1020;color:#9fb0d9;display:flex;align-items:center;justify-content:center;height:100vh;margin:0\">Starting Quarterdeck…</body></html>";
 
 let mainWindow = null;
 let tray = null;
 let daemonProc = null;
 let quitting = false;
+let daemonRestarts = 0;
+let startupTimer = null;
 
 function httpGet(url, timeoutMs = 1500) {
   return new Promise((resolve, reject) => {
@@ -267,6 +272,9 @@ async function ensureDaemon() {
   daemonProc.on("exit", (code, signal) => {
     dlog("warn", "daemon.exit", "daemon exited", { code, signal, pid: daemonProc?.pid });
     daemonProc = null;
+    if (!quitting && (code !== 0 || signal)) {
+      scheduleDaemonRestart(String(code ?? signal ?? "unknown"));
+    }
   });
 
   const ok = await waitForHealth(20000);
@@ -275,7 +283,30 @@ async function ensureDaemon() {
     return { ok: false, error: `Daemon did not become healthy in time. Node: ${nodeBin} Entry: ${daemonEntry}` };
   }
   dlog("info", "daemon.healthy", "daemon healthy", { baseURL: BASE_URL });
+  daemonRestarts = 0;
   return { ok: true };
+}
+
+function scheduleDaemonRestart(reason) {
+  if (quitting) return;
+  if (daemonRestarts >= MAX_DAEMON_RESTARTS) {
+    dlog("error", "daemon.restart_give_up", "Daemon crashed repeatedly; giving up", { restarts: daemonRestarts });
+    showError(`The local service stopped unexpectedly: ${reason}`);
+    return;
+  }
+  daemonRestarts += 1;
+  const delayMs = 1000 * daemonRestarts;
+  dlog("warn", "daemon.restarting", "Daemon exited unexpectedly; restarting", { attempt: daemonRestarts, delayMs });
+  clearTimeout(startupTimer);
+  startupTimer = setTimeout(async () => {
+    const result = await ensureDaemon();
+    if (!result.ok) {
+      dlog("error", "daemon.restart_failed", "Daemon restart failed", { error: result.error });
+      showError(result.error);
+    } else {
+      mainWindow?.loadURL(BASE_URL);
+    }
+  }, delayMs);
 }
 
 function sendUpdateProgress(progress) {
@@ -530,7 +561,9 @@ function createWindow() {
   });
   dlog("info", "window.created", "Main window created", { baseURL: BASE_URL });
 
-  mainWindow.loadURL(BASE_URL);
+  // Load a static startup shell first; the real dashboard is loaded only once the
+  // daemon is healthy, so cold starts no longer flash an ERR_CONNECTION_REFUSED page.
+  mainWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(STARTUP_HTML)}`);
   mainWindow.webContents.on("did-fail-load", (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
     dlog("error", "window.load_failed", "Main window failed to load URL", {
       errorCode,
@@ -575,6 +608,19 @@ function createWindow() {
     dlog("info", "window.closed", "Main window closed");
     mainWindow = null;
   });
+}
+
+function registerStartAtLogin() {
+  // The daemon dies with the desktop app, so after a reboot there is nothing
+  // running until the user manually relaunches. Register the app to start at
+  // login (Windows, packaged builds) so the platform comes back after a reboot.
+  if (!isPackaged || process.platform !== "win32") return;
+  try {
+    app.setLoginItemSettings({ openAtLogin: true, path: process.execPath });
+    dlog("info", "app.login_item", "Registered to start at login", { openAtLogin: true });
+  } catch (error) {
+    dlog("warn", "app.login_item_failed", "Could not register start-at-login", {}, error);
+  }
 }
 
 function createTray() {
@@ -624,6 +670,7 @@ if (!gotLock) {
   app.whenReady().then(async () => {
     dlog("info", "app.ready", "Desktop app ready", { version: app.getVersion(), isPackaged, port: PORT });
     ensureOpencodePlugin();
+    registerStartAtLogin();
     createTray();
     createWindow();
     const result = await ensureDaemon();

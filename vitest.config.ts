@@ -5,5 +5,18 @@ export default defineConfig({
     include: ["tests/**/*.test.ts"],
     environment: "node",
     globals: false,
+    coverage: {
+      provider: "v8",
+      reporter: ["text", "json-summary", "html"],
+      include: ["src/**/*.ts"],
+      thresholds: {
+        global: {
+          lines: 50,
+          statements: 50,
+          functions: 70,
+          branches: 65,
+        },
+      },
+    },
   },
 });

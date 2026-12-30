@@ -1,0 +1,126 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { getDaemonClient, resetDaemonClientForTests } from "../../../src/plugin/daemon-client.js";
+import { registerPlatformTools } from "../../../src/plugin/tools.js";
+
+function okJson(body: unknown): Response {
+  return {
+    ok: true,
+    status: 200,
+    json: async () => body,
+  } as unknown as Response;
+}
+
+interface CapturedTool {
+  name: string;
+  execute: (input: unknown, context?: unknown) => Promise<{ output: unknown }>;
+}
+
+function register(): {
+  tools: Map<string, CapturedTool>;
+  fetch: ReturnType<typeof vi.fn>;
+} {
+  const tools = new Map<string, CapturedTool>();
+  const fetchMock = vi.fn();
+  resetDaemonClientForTests();
+  getDaemonClient({ baseURL: "http://daemon.test", fetchImpl: fetchMock as unknown as typeof fetch });
+  vi.stubGlobal("fetch", fetchMock);
+
+  const ctx = {
+    tool: {
+      transform(cb: (editor: { add: (tool: CapturedTool) => void }) => void): void {
+        cb({
+          add(tool: CapturedTool) {
+            tools.set(tool.name, tool);
+          },
+        });
+      },
+    },
+  };
+  registerPlatformTools(ctx as never, {
+    projectPath: "/proj",
+    taskIDForSession: (sid: string) => (sid === "ses-parent" ? "task-parent" : undefined),
+  });
+  return { tools, fetch: fetchMock };
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  resetDaemonClientForTests();
+});
+
+describe("platform_delegate (subagent delegation entry point)", () => {
+  it("posts child tasks to the daemon with project, agent default, and parent task link", async () => {
+    const { tools, fetch } = register();
+
+    let id = 0;
+    fetch.mockImplementation(async () => okJson({ task: { id: `t${++id}` } }));
+
+    const delegate = tools.get("platform_delegate");
+    expect(delegate).toBeDefined();
+
+    const result = await delegate!.execute(
+      {
+        tasks: [{ goal: "implement feature", agent: "coder" }, { goal: "review it", dependsOn: ["t1"] }],
+      },
+      { sessionID: "ses-parent" },
+    );
+
+    expect(result).toEqual({ output: { taskIDs: ["t1", "t2"] } });
+    expect(fetch).toHaveBeenCalledTimes(2);
+
+    const [url1, init1] = fetch.mock.calls[0] as [string, RequestInit];
+    expect(url1).toBe("http://daemon.test/api/tasks");
+    expect(init1.method).toBe("POST");
+    const body1 = JSON.parse(String(init1.body));
+    expect(body1).toMatchObject({
+      projectPath: "/proj",
+      goal: "implement feature",
+      agent: "coder",
+      parentTaskID: "task-parent",
+    });
+    expect(body1.dependsOn).toBeUndefined();
+
+    const body2 = JSON.parse(String(fetch.mock.calls[1][1]!.body as string));
+    expect(body2).toMatchObject({ goal: "review it", dependsOn: ["t1"], agent: "coder" });
+  });
+
+  it("defaults agent to coder when unspecified", async () => {
+    const { tools, fetch } = register();
+    fetch.mockImplementation(async () => okJson({ task: { id: "t9" } }));
+    const delegate = tools.get("platform_delegate")!;
+    await delegate.execute({ tasks: [{ goal: "no agent" }] }, { sessionID: "ses-other" });
+    const body = JSON.parse(String((fetch.mock.calls[0] as [string, RequestInit])[1].body));
+    expect(body.agent).toBe("coder");
+    expect(body.parentTaskID).toBeUndefined();
+  });
+
+  it("returns empty taskIDs when the daemon returns no task ids", async () => {
+    const { tools, fetch } = register();
+    fetch.mockImplementation(async () => okJson({ ok: true }));
+    const delegate = tools.get("platform_delegate")!;
+    const result = await delegate.execute({ tasks: [{ goal: "x" }] }, {});
+    expect(result).toEqual({ output: { taskIDs: [] } });
+  });
+});
+
+describe("platform_finish", () => {
+  it("uses the linked task id when taskID is omitted", async () => {
+    const { tools, fetch } = register();
+    fetch.mockImplementation(async () => okJson({ task: { id: "task-parent", status: "completed" } }));
+    const finish = tools.get("platform_finish")!;
+    const result = await finish.execute({ status: "completed", summary: "done" }, { sessionID: "ses-parent" });
+    expect(result).toEqual({ output: { task: { id: "task-parent", status: "completed" } } });
+    const [url, init] = fetch.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("http://daemon.test/api/tasks/task-parent/status");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(String(init.body))).toEqual({ status: "completed", result: { summary: "done" } });
+  });
+
+  it("throws when no taskID is provided and none is linked", async () => {
+    const { tools } = register();
+    const finish = tools.get("platform_finish")!;
+    await expect(finish.execute({ status: "completed" }, { sessionID: "ses-other" })).rejects.toThrow(
+      "platform_finish: taskID is required",
+    );
+  });
+});
