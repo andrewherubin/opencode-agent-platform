@@ -11,6 +11,7 @@ import { createLogService } from "./log-service.js";
 import { getSettings } from "./settings-service.js";
 import { parseLogLevel } from "../core/logger.js";
 import { ensureGeneralWorkspaceDir, platformHome } from "./paths.js";
+import { classifyListenError } from "./listen-errors.js";
 
 function legacyHome(): string {
   // Only the OS-default legacy location; AGENT_PLATFORM_HOME always points at the new home.
@@ -148,6 +149,36 @@ const server = http.createServer((req, res) => {
     }
     console.error("Unhandled request error:", error);
   });
+});
+
+// Handle bind failures without an uncaught exception. A second daemon that tries
+// to bind the port after the plugin/CLI/desktop raced to start one another used to
+// crash here (EADDRINUSE), which marked every in-flight task — including delegated
+// subagent tasks — as "interrupted: daemon restarted". Resolve the race cleanly.
+server.on("error", (error) => {
+  const err = error as NodeJS.ErrnoException;
+  void (async () => {
+    try {
+      const outcome = await classifyListenError(err, port);
+      if (outcome === "already_running") {
+        logs.log("info", "daemon", "daemon.already_running", "Another Quarterdeck daemon already owns the port; exiting cleanly", { port });
+        console.log(`Quarterdeck daemon already running on 127.0.0.1:${port}; exiting.`);
+        process.exit(0);
+        return;
+      }
+      if (outcome === "port_conflict") {
+        logs.log("error", "daemon", "daemon.port_conflict", "Port is in use by a non-Quarterdeck process", { port });
+        console.error(`Port ${port} is already in use by another process. Set AGENT_PLATFORM_PORT to a different port and retry.`);
+        process.exit(1);
+        return;
+      }
+    } catch {
+      // fall through to the generic handler below
+    }
+    logs.log("error", "daemon", "daemon.listen_failed", "Daemon failed to bind port", { port, code: err?.code, message: err?.message }, error);
+    console.error(`Daemon failed to bind 127.0.0.1:${port}${err?.code ? ` (${err.code})` : ""}: ${err?.message ?? String(error)}`);
+    process.exit(1);
+  })();
 });
 
 server.listen(port, "127.0.0.1", () => {
