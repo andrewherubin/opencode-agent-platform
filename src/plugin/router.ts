@@ -116,6 +116,9 @@ interface SessionRouting {
   excluded: Set<string>;
   attempts: number;
   currentKey?: string;
+  /** Last model the router chose per task kind, kept so repeated turns of the same
+   *  kind in one session reuse one model (prompt-cache locality). */
+  lockedByKind?: Map<string, string>;
   lastSeenAt: number;
   isChild: boolean;
   agent?: string;
@@ -392,6 +395,32 @@ export class SmartRouter {
     return undefined;
   }
 
+  /**
+   * Session stickiness: prefer the model the router last chose for this task kind
+   * when it is still viable, so repeated turns of the same kind in one session keep
+   * one model and preserve prompt-cache locality instead of re-ranking to a slightly
+   * different model on every request. We fall back to the freshly-ranked winner only
+   * when the preferred model is missing, cooling down, excluded after a failure, or is
+   * a local model being asked to do real (non-quick) work while a cloud model is
+   * available. Different task kinds keep their own lock, so switching topics still
+   * picks a model that actually fits the new task.
+   */
+  private stickToCurrent(
+    currentKey: string | undefined,
+    analysis: PromptAnalysis,
+    pool: RankedCandidate[],
+    excluded: ReadonlySet<string>,
+  ): RankedCandidate | undefined {
+    if (!currentKey || excluded.has(currentKey)) return undefined;
+    const current = pool.find((entry) => entry.candidate.key === currentKey && !entry.cooled);
+    if (!current) return undefined;
+    const preferLocal = analysis.kind === "quick";
+    if (!preferLocal && current.candidate.local && pool.some((entry) => !entry.candidate.local && !entry.cooled)) {
+      return undefined;
+    }
+    return current;
+  }
+
   private async emitDecision(input: {
     sessionID?: string;
     requestKind: string;
@@ -527,6 +556,7 @@ export class SmartRouter {
         lastSeenAt: now,
         isChild,
         agent,
+        lockedByKind: session?.lockedByKind,
       };
       this.sessions.set(event.sessionID, session);
     } else if (session) {
@@ -597,9 +627,14 @@ export class SmartRouter {
         this.log(`no-model kind=${analysis.kind}${isChild ? " child=true" : ""} session=${shortSession(event.sessionID)} task=${quote(analysis.taskText)}`);
         return;
       }
-      chosen = result.chosen.candidate;
       pool = result.pool;
       cooledOnly = result.cooledOnly;
+      // Reuse the model last used for this task kind when it stays viable, to keep
+      // the prompt cache warm across turns of the same kind.
+      const locked = routing.lockedByKind?.get(analysis.kind);
+      chosen = (this.stickToCurrent(locked, analysis, pool, routing.excluded) ?? result.chosen).candidate;
+      routing.lockedByKind ??= new Map();
+      routing.lockedByKind.set(analysis.kind, chosen.key);
     }
 
     const nextKey = chosen.key;
@@ -882,8 +917,13 @@ export class SmartRouter {
         (err as { code?: string }).code = "NO_ELIGIBLE_MODEL";
         throw err;
       }
-      chosen = result.chosen.candidate;
       pool = result.pool;
+      // Reuse the model last used for this task kind when it stays viable, so a
+      // multi-step session keeps one model per kind and preserves prompt cache.
+      const locked = session.lockedByKind?.get(analysis.kind);
+      chosen = (this.stickToCurrent(locked, analysis, pool, session.excluded) ?? result.chosen).candidate;
+      session.lockedByKind ??= new Map();
+      session.lockedByKind.set(analysis.kind, chosen.key);
       reason = result.cooledOnly || Boolean(activeCooldown(this.state, chosen, now)) ? "context:cooled" : "context";
     }
     await this.emitDecision({
@@ -899,6 +939,7 @@ export class SmartRouter {
     if (!this.config.dryRun) {
       event.model = { providerID: chosen!.providerID, id: chosen!.id };
     }
+    session.currentKey = chosen!.key;
     return chosen!;
   }
 }

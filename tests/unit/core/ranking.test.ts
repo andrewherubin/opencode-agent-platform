@@ -198,7 +198,21 @@ describe("rankCandidates", () => {
     });
     expect(list[0]?.candidate.free).toBe(true);
     expect(list[0]?.candidate.id).toMatch(/deepseek|glm/);
-    expect(list.slice(0, 5).every((entry) => entry.candidate.free)).toBe(true);
+    // The strongest free coding models still lead, but a capable subscription model
+    // may outrank the weaker free models (see the interleave test below).
+    expect(list.slice(0, 3).every((entry) => entry.candidate.free)).toBe(true);
+  });
+
+  it("lets a capable subscription model outrank weaker free models for demanding tasks", () => {
+    const list = ranked("Fix the TypeScript build error in src/app.ts", emptyState(), {
+      excludeKeys: new Set(["lmstudio/qwen/qwen3-1.7b"]),
+    });
+    const subIndex = list.findIndex((entry) => entry.candidate.tier === TIER_SUBSCRIPTION);
+    expect(subIndex).toBeGreaterThanOrEqual(0);
+    // A strong subscription coding model (opencode-go deepseek-v4.1-flash) beats the weaker
+    // free models (muse-ember, mimo) that a strict tier sort would have kept ahead of it.
+    const museIndex = list.findIndex((entry) => entry.candidate.key === "opencode/muse-ember-1.1-free");
+    expect(museIndex).toBeGreaterThan(subIndex);
   });
 
   it("prefers fast free models for quick prompts when local is excluded", () => {

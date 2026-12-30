@@ -103,6 +103,41 @@ function setup(overrides: Record<string, unknown> = {}) {
   return { host, router, cfg };
 }
 
+/**
+ * Two free coding models whose ranking flips as the session grows: "coder" wins
+ * for light sessions (deepseek, 180K context) while "thinker" wins once the
+ * session crosses ~120K input tokens (glm, 600K context gains a long-context
+ * bonus and "coder" takes a -4 penalty). Used to prove session stickiness.
+ */
+function flipInventory(): { models: RawModel[]; providers: RawProvider[] } {
+  const zero = { input: 0, output: 0, cache: { read: 0, write: 0 } };
+  return {
+    providers: [{ id: "mockfree", name: "Mock Free", activation: "enabled", settings: {} }],
+    models: [
+      {
+        id: "coder",
+        providerID: "mockfree",
+        name: "DeepSeek Coder",
+        cost: [{ ...zero }],
+        limit: { context: 180_000, output: 32_000 },
+        capabilities: { tools: true, input: ["text"], output: ["text"] },
+        status: "active",
+        enabled: true,
+      },
+      {
+        id: "thinker",
+        providerID: "mockfree",
+        name: "GLM Pro",
+        cost: [{ ...zero }],
+        limit: { context: 600_000, output: 32_000 },
+        capabilities: { tools: true, input: ["text"], output: ["text"] },
+        status: "active",
+        enabled: true,
+      },
+    ],
+  };
+}
+
 async function sendPrompt(
   router: SmartRouter,
   _host: FakeHost,
@@ -237,6 +272,39 @@ describe("SmartRouter prompt routing", () => {
   });
 });
 
+describe("SmartRouter session stickiness", () => {
+  it("keeps the model already used for a task kind when the session context grows", async () => {
+    const host = new FakeHost(flipInventory());
+    const router = new SmartRouter(config(), host);
+    host.addSession("s1", { providerID: "mockfree", id: "thinker" }, { agent: "build", tokensInput: 0 });
+    await sendPrompt(router, host, "s1", "m1", "Fix the TypeScript build error in src/app.ts");
+    // Light session: the coder model wins, so the router switches to it.
+    expect(host.switches).toEqual([{ sessionID: "s1", providerID: "mockfree", id: "coder" }]);
+
+    // Growing the session would otherwise flip the ranking to the long-context
+    // "thinker" model. Stickiness keeps the already-locked coder model instead,
+    // preserving prompt-cache locality across turns of the same kind.
+    const snapshot = host.sessions.get("s1");
+    if (snapshot) snapshot.tokensInput = 150_000;
+    await sendPrompt(router, host, "s1", "m2", "Fix the TypeScript build error in src/app.ts");
+    expect(host.switches).toHaveLength(1);
+    expect(host.hasLog(/route action=keep kind=coding model=mockfree\/coder/)).toBe(true);
+  });
+
+  it("still switches for a different task kind even after sticking", async () => {
+    const host = new FakeHost(flipInventory());
+    const router = new SmartRouter(config(), host);
+    host.addSession("s1", { providerID: "mockfree", id: "coder" }, { agent: "build" });
+    await sendPrompt(router, host, "s1", "m1", "Fix the TypeScript build error in src/app.ts");
+    expect(host.switches).toHaveLength(0); // already on the coding model
+
+    // A different task kind re-ranks independently of the coding lock.
+    await sendPrompt(router, host, "s1", "m2", "Summarize this paragraph in a friendly tone");
+    expect(host.switches).toHaveLength(1);
+    expect(host.hasLog(/route action=switch kind=writing/)).toBe(true);
+  });
+});
+
 describe("SmartRouter retry fallback and durable cooldowns", () => {
   it("records a 429, switches models, persists state and speeds up the retry", async () => {
     const { host, router } = setup();
@@ -292,17 +360,21 @@ describe("SmartRouter retry fallback and durable cooldowns", () => {
       status: 429,
       message: "Rate limit exceeded: free-models-per-day",
     });
-    expect(host.switches.at(-1)).toMatchObject({ providerID: "mockfree", id: "acme/omega" });
     const state = router.snapshotState();
     expect(state.cooldowns["openrouter:free"]).toBeDefined();
     expect(state.cooldowns["model:openrouter/z-ai/glm-5.3:free"]).toBeUndefined();
+    // Once the OpenRouter free bucket cools, the capable subscription model outranks the
+    // remaining weak free models for this coding task.
+    expect(host.switches.at(-1)).toMatchObject({ providerID: "opencode-go", id: "kimi-k3.2-flash" });
+
+    // opencode-go failures cool the whole provider (which also removes its free contributor
+    // model), so the plain free models come next.
+    await fail("opencode-go", "kimi-k3.2-flash", { status: 429, message: "Slow down" });
+    expect(host.switches.at(-1)).toMatchObject({ providerID: "mockfree", id: "acme/omega" });
 
     await fail("mockfree", "acme/omega", { status: 429, message: "Slow down" });
-    // beta (mock free) is still ahead of opencode-go's free contributor model.
+    // beta (mock free) is still ahead of the now-cooled opencode-go contributor model.
     expect(host.switches.at(-1)).toMatchObject({ providerID: "mockfree", id: "beta" });
-
-    await fail("mockfree", "beta", { status: 429, message: "Slow down" });
-    expect(host.switches.at(-1)).toMatchObject({ providerID: "opencode-go", id: "beam-contributor" });
   });
 
   it("falls back to a subscription model only after every free model is unavailable", async () => {
@@ -596,9 +668,10 @@ describe("SmartRouter subagent routing", () => {
       "c1",
       "You are a subagent spawned by another session.\nExplore the repository structure",
     );
-    // Falls back to the next best explore model instead of the cooling intent model.
-    expect(host.switches.at(-1)).toMatchObject({ providerID: "mockfree", id: "beta" });
-    expect(host.hasLog(/route action=switch kind=explore child=true model=mockfree\/beta/)).toBe(true);
+    // Falls back to the next best explore model instead of the cooling intent model; a
+    // capable subscription flash model now outranks the weaker free explore models.
+    expect(host.switches.at(-1)).toMatchObject({ providerID: "opencode-go", id: "kimi-k3.2-flash" });
+    expect(host.hasLog(/route action=switch kind=explore child=true model=opencode-go\/kimi-k3\.2-flash tier=subscription:opencode-go/)).toBe(true);
   });
 
   it("gives the child a different model than the parent when their tasks differ", async () => {

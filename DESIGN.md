@@ -140,7 +140,11 @@ paid), so a small local model does not capture every request merely because it f
 window.
 
 Within a tier: non-cooling before cooling; then task-specific quality score; then price.
-Free models are still preferred over paid within the target tier and across tiers as above.
+For demanding (non-quick) task kinds, free and subscription candidates rank side by side on their
+quality score rather than in a hard tier order, so a capable subscription model can beat a weak
+free model that would otherwise receive a task it cannot handle (and a strong free model still
+beats a weak subscription one). Free models are still preferred over paid within the target tier
+and across tiers as above.
 
 Paid default: `allowPaid: true` (matching the updated smart-router). Users can disable paid per
 project, per task, or globally. Note: even with paid enabled, a paid model is used only when no
@@ -181,12 +185,17 @@ Per request, the plugin:
    - agent/task/project policy (tier permissions, local-only, allowed providers, budgets)
    - not on active cooldown, not quarantined by an open issue, not excluded for this request
 5. **Try tier order.** Pick top feasible candidate by tier then score.
-6. **Local lease gate.** If the pick is local: request a lease from the daemon
+6. **Reuse-friendly stickiness.** When a session repeats a task kind it has already routed, the
+   router reuses the model it chose for that kind while it remains feasible (not cooling, not
+   excluded after a failure, still context/modality fit), so a multi-step chat or agent loop keeps
+   one model per kind and preserves provider prompt-cache locality instead of re-ranking on every
+   request. A genuinely different task kind still re-selects a model that fits it.
+7. **Local lease gate.** If the pick is local: request a lease from the daemon
    (`POST /api/local/lease` with request ID + session). Granted -> ensure local model loaded at
    configured context -> route. Busy or local start failure -> local is infeasible for this
    request; log `local-busy` and pick the next feasible non-local candidate (offload). Never queue
    behind the local model by default.
-7. **No feasible candidate:**
+8. **No feasible candidate:**
    - If context is oversize only because of conversation history and compaction can help, route
      the compaction step to the best long-context model, then re-evaluate the request.
    - Otherwise **reject**: throw a structured routing rejection before any provider call. The
