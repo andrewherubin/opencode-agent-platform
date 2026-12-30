@@ -610,7 +610,6 @@ export default Plugin.define({
                 providerID = providerID ?? asString(m?.providerID);
                 modelID = modelID ?? asString(m?.id) ?? asString(m?.modelID);
               }
-              log(`info step.ended sid=${sid} provider=${providerID} model=${modelID} tracked=${tracked ? "yes" : "no"}`);
               if (sid && providerID && modelID) {
                 let taskID = opencodeSessions.get(sid)?.taskID;
                 if (!taskID) {
@@ -653,10 +652,7 @@ export default Plugin.define({
                   startedAt: nowMs(),
                   completedAt: nowMs(),
                 };
-                const r = await daemon.post("/api/calls", call);
-                log(`info posted call result=${r ? "ok" : "fail"}`);
-              } else {
-                log(`info skip call missing model`);
+                await daemon.post("/api/calls", call);
               }
             } else if (type === "session.idle") {
               const sessionID = asString(data.sessionID) ?? asString(asRecord(data.session)?.id);
