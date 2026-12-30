@@ -29,7 +29,7 @@ Base: `http://127.0.0.1:4097`
 - `PUT /api/settings` partial object → `{ settings }`
 
 ## Metrics
-- `GET /api/metrics/overview` → adds to existing: `daily`, `byProject`, `failuresByKind`, `latency` (avg/p50/p95 if computable), `tierShare`
+- `GET /api/metrics/overview` → adds to existing: `daily`, `byProject`, `failuresByKind`, `latency` (avg/p50/p95 if computable), `tierShare`, `byCategory`, `byProvider`, `overview` (totals, successRate, cacheHitRate), `recentCalls`
 - `GET /api/metrics/timeseries?days=7` → `{ days: [{ day, calls, tokens, cost, failures }] }`
 
 ## Update

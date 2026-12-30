@@ -208,6 +208,25 @@ export function isLocalProvider(providerID: string): boolean {
   return LOCAL_PROVIDER_IDS.has(providerID.trim().toLowerCase());
 }
 
+/** Best-effort tier label when only a provider/model ref is available (no cost info). */
+export function inferTierLabel(providerID: string, modelID: string): string {
+  const pid = providerID.trim().toLowerCase();
+  const id = modelID;
+  if (isLocalProvider(pid)) return "local";
+  const free =
+    pid === "opencode" ||
+    (pid === "opencode-go" && /contributor|free/i.test(id)) ||
+    (pid === "openrouter" && (id.endsWith(":free") || id === "openrouter/free"));
+  if (free) {
+    if (pid === "opencode") return "free:opencode";
+    if (pid === "opencode-go") return "free:opencode-go";
+    if (pid === "openrouter") return "free:openrouter";
+    return "free:custom";
+  }
+  if (pid === "opencode-go") return "subscription:opencode-go";
+  return "paid";
+}
+
 export function candidateFromRef(ref: ModelRefLike): Candidate {
   const providerID = String(ref.providerID ?? "unknown");
   const id = String(ref.id ?? ref.modelID ?? "unknown");
