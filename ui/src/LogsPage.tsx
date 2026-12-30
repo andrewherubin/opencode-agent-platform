@@ -115,6 +115,7 @@ export function LogsPage({ onOpenTask }: { onOpenTask: (taskId: string) => void 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [exporting, setExporting] = useState(false);
+  const [exportMsg, setExportMsg] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
 
   const [diagnostics, setDiagnostics] = useState<DiagnosticRow[]>([]);
   const [description, setDescription] = useState("");
@@ -171,6 +172,7 @@ export function LogsPage({ onOpenTask }: { onOpenTask: (taskId: string) => void 
 
   async function exportLogs() {
     setExporting(true);
+    setExportMsg(null);
     try {
       const params = filterParams({ level, sinceWindow, scope, q, limit: 2000 });
       const res = await fetch(`/api/logs/export?${params.toString()}`, { headers: { Accept: "application/json" } });
@@ -185,7 +187,9 @@ export function LogsPage({ onOpenTask }: { onOpenTask: (taskId: string) => void 
       a.click();
       a.remove();
       URL.revokeObjectURL(url);
+      setExportMsg({ kind: "ok", text: "Logs exported successfully." });
     } catch (err) {
+      setExportMsg({ kind: "error", text: String(err) });
       setError(String(err));
     } finally {
       setExporting(false);
@@ -242,13 +246,14 @@ export function LogsPage({ onOpenTask }: { onOpenTask: (taskId: string) => void 
             <p className="cardSub">{summary || "Structured JSONL logs from daemon, executor, plugin, and desktop."}</p>
           </div>
           <div className="split">
-            <button className="btn ghost" onClick={() => void loadLogs()} disabled={loading}>
+            <button type="button" className="btn ghost" onClick={() => void loadLogs()} disabled={loading}>
               {loading ? "Loading..." : "Reload"}
             </button>
-            <button className="btn" onClick={() => void exportLogs()} disabled={exporting}>
+            <button type="button" className="btn" onClick={() => void exportLogs()} disabled={exporting}>
               {exporting ? "Exporting..." : "Export JSON"}
             </button>
           </div>
+          {exportMsg && <div className={`msg ${exportMsg.kind}`}>{exportMsg.text}</div>}
         </div>
         <div className="formGrid">
           <div>

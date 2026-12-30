@@ -40,6 +40,27 @@ export interface ExecutorOptions {
 
 type RunResult = { code: number | null; stdout: string; stderr: string; timedOut: boolean };
 
+function parseJsonArray(value: string | null | undefined): string[] {
+  if (!value) return [];
+  try {
+    const parsed = JSON.parse(value) as unknown;
+    return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === "string" && v.trim().length > 0) : [];
+  } catch {
+    return [];
+  }
+}
+
+function parseJsonObject(value: string | null | undefined): Record<string, unknown> | undefined {
+  if (!value) return undefined;
+  try {
+    const parsed = JSON.parse(value) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
+    return parsed as Record<string, unknown>;
+  } catch {
+    return undefined;
+  }
+}
+
 export class Executor {
   private db: DatabaseSync;
   private maxConcurrent: number;
@@ -128,6 +149,24 @@ export class Executor {
   async executeTask(task: { id: string; title?: string; goal: string; agent: string | null }, projectPath: string): Promise<void> {
     const now = Date.now();
     const sessionID = randomUUID();
+    const full = this.db
+      .prepare(
+        "SELECT id, title, goal, agent, scope, acceptance, budget, policy, parent_task_id, root_task_id FROM tasks WHERE id = ?",
+      )
+      .get(task.id) as
+      | {
+          id: string;
+          title?: string | null;
+          goal?: string | null;
+          agent?: string | null;
+          scope?: string | null;
+          acceptance?: string | null;
+          budget?: string | null;
+          policy?: string | null;
+          parent_task_id?: string | null;
+          root_task_id?: string | null;
+        }
+      | undefined;
 
     // Resolve an isolated worktree so tasks never run directly on the user's main branch.
     let effectiveProjectPath = projectPath;
@@ -149,7 +188,22 @@ export class Executor {
       }
     }
 
-    const prompt = this.buildPrompt(task, projectPath, branch);
+    const prompt = this.buildPrompt(
+      {
+        id: task.id,
+        title: full?.title ?? task.title ?? undefined,
+        goal: full?.goal ?? task.goal,
+        agent: full?.agent ?? task.agent,
+        scope: parseJsonArray(full?.scope),
+        acceptance: parseJsonArray(full?.acceptance),
+        budget: parseJsonObject(full?.budget),
+        policy: parseJsonObject(full?.policy),
+        parentID: full?.parent_task_id ?? undefined,
+        rootID: full?.root_task_id ?? undefined,
+      },
+      projectPath,
+      branch,
+    );
 
     try {
       this.db
@@ -179,6 +233,25 @@ export class Executor {
         logger: this.logger.child("opencode"),
         onEvent: (event) => this.recordProgress(task.id, event),
       });
+
+      // If the task was cancelled while running, don't overwrite the terminal
+      // cancelled state with a late completion/failure result.
+      const current = this.db.prepare("SELECT status FROM tasks WHERE id = ?").get(task.id) as
+        | { status?: string }
+        | undefined;
+      if (current?.status === "cancelled") {
+        const endedAt = Date.now();
+        this.db
+          .prepare("UPDATE sessions SET status = 'cancelled', ended_at = ?, updated_at = ? WHERE id = ?")
+          .run(endedAt, endedAt, sessionID);
+        this.logger.info("task.cancelled", "Task was cancelled during execution; preserving cancelled status", {
+          taskID: task.id,
+          sessionID,
+          code: result.code,
+          timedOut: result.timedOut,
+        });
+        return;
+      }
 
       const ok = !result.timedOut && (result.code === 0 || result.code === null);
       const status = ok ? "completed" : "failed";
@@ -233,16 +306,79 @@ export class Executor {
     }
   }
 
-  private buildPrompt(task: { id: string; goal: string; agent: string | null }, projectPath: string, branch: string): string {
-    const base = task.goal;
-    if (!this.useWorktrees || !isGitRepo(projectPath)) return base;
+  private buildPrompt(
+    task: {
+      id: string;
+      title?: string;
+      goal: string;
+      agent: string | null;
+      scope?: string[];
+      acceptance?: string[];
+      budget?: Record<string, unknown>;
+      policy?: Record<string, unknown>;
+      parentID?: string;
+      rootID?: string;
+    },
+    projectPath: string,
+    branch: string,
+  ): string {
+    const lines: string[] = [];
+    if (task.title && task.title.trim() && task.title.trim() !== task.goal.trim()) {
+      lines.push(`Task: ${task.title.trim()}`);
+      lines.push("");
+    }
+    lines.push(task.goal.trim());
+
+    const meta: string[] = [`task_id: ${task.id}`];
+    if (task.agent) meta.push(`agent: ${task.agent}`);
+    if (task.parentID) meta.push(`parent_task_id: ${task.parentID}`);
+    if (task.rootID) meta.push(`root_task_id: ${task.rootID}`);
+    if (meta.length > 0) {
+      lines.push("", "Task context:", ...meta.map((m) => `- ${m}`));
+    }
+
+    if (task.scope && task.scope.length > 0) {
+      lines.push("", "Scope / owned areas:", ...task.scope.map((s) => `- ${s}`));
+    }
+    if (task.acceptance && task.acceptance.length > 0) {
+      lines.push("", "Acceptance criteria:", ...task.acceptance.map((a) => `- ${a}`));
+    }
+    if (task.budget && Object.keys(task.budget).length > 0) {
+      lines.push("", "Budget / policy hints:", `- ${JSON.stringify(task.budget)}`);
+    }
+
+    const agent = (task.agent ?? "").toLowerCase();
+    const readOnlyAgent = agent === "explorer" || agent === "reviewer";
+    const isGit = this.useWorktrees && isGitRepo(projectPath);
+
+    if (!isGit) {
+      // Still give non-git tasks the contract context; no git/PR instructions.
+      return lines.join("\n").trim() + "\n";
+    }
+
     const placeholder = branch.startsWith("(") && branch.endsWith(")");
-    const lines: string[] = [
-      base,
+
+    if (readOnlyAgent) {
+      lines.push(
+        "",
+        "Execution constraints (required for this task):",
+        "- This is a read-only/analysis task. Do NOT commit, push, create branches, or open PRs unless the user/task explicitly asked for code changes.",
+        "- Inspect `git status` first and do not disturb or revert pre-existing unrelated changes.",
+      );
+      if (!placeholder) {
+        lines.push(`- You are in an isolated git worktree on branch \`${branch}\`. Do not switch branches.`);
+      } else {
+        lines.push(`- Worktree isolation was not available (${branch}). Do NOT make git mutations.`);
+      }
+      lines.push("- Report findings with file paths and concrete evidence.");
+      return lines.join("\n").trim() + "\n";
+    }
+
+    lines.push(
       "",
       "Git and PR requirements (required for this task):",
       "- Inspect `git status` first. Do not disturb, revert, or commit pre-existing unrelated changes; stage ONLY the files you changed.",
-    ];
+    );
     if (placeholder) {
       lines.push(
         `- Worktree isolation was not available (${branch}). Do NOT commit to or push the main/master branch.`,
@@ -268,7 +404,7 @@ export class Executor {
       "- Include the PR URL (or branch name + PR body path) in your final report.",
       "- After completing the task, ensure the worktree is clean (no uncommitted changes left behind).",
     );
-    return lines.join("\n");
+    return lines.join("\n").trim() + "\n";
   }
 
   private resolveProjectPath(task: Pick<TaskRow, "id" | "project_id">): string {

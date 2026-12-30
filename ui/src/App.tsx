@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { LogsPage } from "./LogsPage";
 
 type Page = "run" | "projects" | "agents" | "metrics" | "alerts" | "logs" | "settings";
@@ -90,6 +90,7 @@ export function App() {
   const [page, setPage] = useState<Page>("run");
   const [health, setHealth] = useState<Health | null>(null);
   const [healthErr, setHealthErr] = useState("");
+  const [refreshError, setRefreshError] = useState("");
   const [projects, setProjects] = useState<Project[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [alerts, setAlerts] = useState<AlertRow[]>([]);
@@ -108,14 +109,24 @@ export function App() {
   const [taskDetail, setTaskDetail] = useState<Task | null>(null);
   const [taskTree, setTaskTree] = useState<Task[]>([]);
 
+  const refreshInFlight = useRef(false);
+  const refreshPending = useRef(false);
+  const mountedRef = useRef(true);
+  useEffect(() => { return () => { mountedRef.current = false; }; }, []);
+
   const selectedProject = useMemo(() => projects.find(p => p.path === selectedProjectPath) || null, [projects, selectedProjectPath]);
   const activeProjectPath = selectedProject?.path || "";
 
   const refresh = useCallback(async () => {
-    setLoading(true);
+    if (refreshInFlight.current) {
+      refreshPending.current = true;
+      return;
+    }
+    refreshInFlight.current = true;
+    if (mountedRef.current) setLoading(true);
     try {
       const [h, p, t, a, u, m, ts] = await Promise.all([
-        getJson<Health>("/api/health").catch(e => { setHealthErr(String(e)); return null; }),
+        getJson<Health>("/api/health").catch(e => { const msg = String(e); if (mountedRef.current) { setHealthErr(msg); setRefreshError(`Daemon unreachable: ${msg}`); } return null; }),
         getJson<{items: Project[]}>("/api/projects").catch(() => ({items: []})),
         getJson<{items: Task[]}>("/api/tasks").catch(() => ({items: []})),
         getJson<{items: AlertRow[]}>("/api/alerts").catch(() => ({items: []})),
@@ -123,9 +134,19 @@ export function App() {
         getJson<any>("/api/metrics/overview").catch(() => null),
         getJson<{days: DayPoint[]}>("/api/metrics/timeseries?days=7").catch(() => ({days: []})),
       ]);
-      if (h) { setHealth(h); setHealthErr(""); }
+      if (!mountedRef.current) return;
+      if (h) { setHealth(h); setHealthErr(""); setRefreshError(""); }
       setProjects(p.items || []); setTasks(t.items || []); setAlerts(a.items || []); setUsage(u.summary || null); setMetrics(m); setTimeseries(ts.days || []);
-    } finally { setLoading(false); }
+    } catch (e) {
+      if (mountedRef.current) setRefreshError(String(e));
+    } finally {
+      refreshInFlight.current = false;
+      if (mountedRef.current) setLoading(false);
+      if (refreshPending.current) {
+        refreshPending.current = false;
+        setTimeout(() => { void refresh(); }, 0);
+      }
+    }
   }, []);
 
   useEffect(() => { refresh(); const id = setInterval(refresh, 5000); return () => clearInterval(id); }, [refresh]);
@@ -169,10 +190,16 @@ export function App() {
     <div className="app">
       <aside className="sidebar">
         <div className="brand"><div className="brandRow"><img src="/icon.png" alt="Quarterdeck" className="brandLogo" /><div className="brandMark">Quarterdeck</div></div><div className="brandSub">Local agent command center</div></div>
-        <nav className="nav">
+        <nav className="nav" aria-label="Primary">
           {NAV.map(item => (
-            <button key={item.id} className={`navItem ${page === item.id ? "active" : ""}`} onClick={() => setPage(item.id)}>
-              <span className="navIcon">{item.icon}</span><span>{item.label}</span>
+            <button
+              key={item.id}
+              type="button"
+              className={`navItem ${page === item.id ? "active" : ""}`}
+              onClick={() => setPage(item.id)}
+              aria-current={page === item.id ? "page" : undefined}
+            >
+              <span className="navIcon" aria-hidden="true">{item.icon}</span><span>{item.label}</span>
             </button>
           ))}
         </nav>
@@ -186,17 +213,23 @@ export function App() {
         <div className="topbar">
           <div><h1 className="pageTitle">{NAV.find(n=>n.id===page)?.label}</h1><p className="pageSub">{NAV.find(n=>n.id===page)?.sub}</p></div>
           <div className="topActions">
-            <select value={activeProjectPath} onChange={e => setSelectedProjectPath(e.target.value)} style={{minWidth:260}}>
+            <select value={activeProjectPath} onChange={e => setSelectedProjectPath(e.target.value)} style={{minWidth:260}} aria-label="Project filter">
               <option value="">All projects (incl. general)</option>
               {projects.map(p => <option key={p.id} value={p.path}>{p.name}</option>)}
             </select>
-            <button className="btn ghost" onClick={refresh} disabled={loading}>{loading ? "Refreshing..." : "Refresh"}</button>
+            <button type="button" className="btn ghost" onClick={refresh} disabled={loading}>{loading ? "Refreshing..." : "Refresh"}</button>
           </div>
         </div>
 
+        {refreshError && (
+          <div className="msg error" role="alert" style={{ marginTop: 0, marginBottom: 16, padding: "10px 12px", border: "1px solid #6b2f2f", borderRadius: 10, background: "#2a1212" }}>
+            {refreshError}
+          </div>
+        )}
+
         {page === "run" && <RunPage projects={projects} selectedProjectPath={activeProjectPath} setSelectedProjectPath={setSelectedProjectPath} model={model} setModel={setModel} prompt={prompt} setPrompt={setPrompt} onRun={onRun} runBusy={runBusy} runMsg={runMsg} tasks={visibleTasks.slice(0,8)} onSelectTask={(id:string)=>{setSelectedTaskId(id); setPage("agents");}} />}
         {page === "projects" && <ProjectsPage projects={projects} refresh={refresh} onSelect={(p:Project)=>{setSelectedProjectPath(p.path); setPage("run");}} />}
-        {page === "agents" && <AgentsPage tasks={visibleTasks} selectedTaskId={selectedTaskId} setSelectedTaskId={setSelectedTaskId} taskDetail={taskDetail} taskTree={taskTree} />}
+        {page === "agents" && <AgentsPage tasks={visibleTasks} selectedTaskId={selectedTaskId} setSelectedTaskId={setSelectedTaskId} taskDetail={taskDetail} taskTree={taskTree} refresh={refresh} />}
         {page === "metrics" && <MetricsPage usage={usage} metrics={metrics} timeseries={timeseries} />}
         {page === "alerts" && <AlertsPage alerts={alerts} />}
         {page === "logs" && <LogsPage onOpenTask={(id) => { setSelectedTaskId(id); setPage("agents"); }} />}
@@ -224,7 +257,12 @@ function RunPage(props: any) {
         <div className="cardHeader"><div><h2 className="cardTitle">Recent runs</h2><p className="cardSub">Latest tasks for the selected project, or all tasks including general.</p></div></div>
         <div className="list">
           {tasks.length === 0 && <div className="empty">No runs yet.</div>}
-          {tasks.map((t:Task)=>(<div className="listItem" key={t.id} onClick={()=>onSelectTask(t.id)} style={{cursor:"pointer"}}><div className="listTop"><div className="listTitle">{t.title || t.goal || "Untitled task"}</div><span className={pillClass(t.status)}>{t.status || "unknown"}</span></div><div className="listMeta">{t.agent || "agent"} · {fmtTime(t.updated_at || t.created_at)} · {shortId(t.id)}</div></div>))}
+          {tasks.map((t:Task)=>(
+            <button type="button" className="listItem" key={t.id} onClick={()=>onSelectTask(t.id)} style={{cursor:"pointer", textAlign:"left", width:"100%"}}>
+              <div className="listTop"><div className="listTitle">{t.title || t.goal || "Untitled task"}</div><span className={pillClass(t.status)}>{t.status || "unknown"}</span></div>
+              <div className="listMeta">{t.agent || "agent"} · {fmtTime(t.updated_at || t.created_at)} · {shortId(t.id)}</div>
+            </button>
+          ))}
         </div>
       </div>
     </div>
@@ -318,12 +356,21 @@ function ProjectsPage({projects, refresh, onSelect}: {projects: Project[]; refre
           <div className="list">
             {projects.length === 0 && <div className="empty">No projects yet. Add one, or run the general agent without a project.</div>}
             {projects.map(p => (
-              <div key={p.id} className="listItem" style={{cursor:"pointer", borderColor: detailId===p.id ? "#4b6ab0" : undefined}} onClick={()=>setDetailId(p.id)}>
+              <div
+                key={p.id}
+                className="listItem"
+                style={{cursor:"pointer", borderColor: detailId===p.id ? "#4b6ab0" : undefined}}
+                onClick={()=>setDetailId(p.id)}
+                role="button"
+                tabIndex={0}
+                aria-pressed={detailId===p.id}
+                onKeyDown={(e)=>{ if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setDetailId(p.id); } }}
+              >
                 <div className="listTop">
                   <div><div className="listTitle">{p.name}</div><div className="listMeta mono">{p.path}</div></div>
                   <div className="split">
                     {p.git?.available ? <span className={`pill ${p.git.dirty ? "warn" : "ok"}`}>{p.git.branch}{p.git.dirty ? " *" : ""}</span> : <span className="pill">no git</span>}
-                    <button className="btn ghost" onClick={(e)=>{e.stopPropagation(); onSelect(p);}}>Run</button>
+                    <button type="button" className="btn ghost" onClick={(e)=>{e.stopPropagation(); onSelect(p);}} onKeyDown={(e)=>e.stopPropagation()}>Run</button>
                   </div>
                 </div>
                 <div className="split" style={{marginTop:10}}>
@@ -406,18 +453,24 @@ function ProjectsPage({projects, refresh, onSelect}: {projects: Project[]; refre
   );
 }
 
-function TaskTree({tasks, depth, selectedTaskId, onSelect}: {tasks: Task[]; depth: number; selectedTaskId: string; onSelect: (id:string)=>void}) {
+function TaskTree({nodes, allTasks, depth, selectedTaskId, onSelect}: {nodes: Task[]; allTasks: Task[]; depth: number; selectedTaskId: string; onSelect: (id:string)=>void}) {
   return (
     <div style={{marginLeft: depth === 0 ? 0 : 18, borderLeft: depth === 0 ? undefined : "1px solid #223055", paddingLeft: depth === 0 ? 0 : 10, display:"flex", flexDirection:"column", gap:8}}>
-      {tasks.map(t => {
-        const children = tasks.filter(x => x.parent_task_id === t.id && x.id !== t.id);
+      {nodes.map(t => {
+        const children = allTasks.filter(x => x.parent_task_id === t.id && x.id !== t.id);
         return (
           <div key={t.id}>
-            <div className="listItem" onClick={()=>t.id && onSelect(t.id)} style={{cursor:"pointer", borderColor: selectedTaskId===t.id ? "#4b6ab0" : undefined}}>
+            <button
+              type="button"
+              className="listItem"
+              onClick={()=>t.id && onSelect(t.id)}
+              style={{cursor:"pointer", borderColor: selectedTaskId===t.id ? "#4b6ab0" : undefined, textAlign:"left", width:"100%"}}
+              aria-pressed={selectedTaskId===t.id}
+            >
               <div className="listTop"><div className="listTitle">{t.title || t.goal || "Untitled"}</div><span className={pillClass(t.status)}>{t.status}</span></div>
               <div className="listMeta">{t.agent || "agent"} · {shortId(t.id)} · {fmtTime(t.updated_at || t.created_at)}</div>
-            </div>
-            {children.length > 0 && <div style={{marginTop:8}}><TaskTree tasks={children} depth={depth+1} selectedTaskId={selectedTaskId} onSelect={onSelect} /></div>}
+            </button>
+            {children.length > 0 && <div style={{marginTop:8}}><TaskTree nodes={children} allTasks={allTasks} depth={depth+1} selectedTaskId={selectedTaskId} onSelect={onSelect} /></div>}
           </div>
         );
       })}
@@ -425,9 +478,12 @@ function TaskTree({tasks, depth, selectedTaskId, onSelect}: {tasks: Task[]; dept
   );
 }
 
-function AgentsPage({tasks, selectedTaskId, setSelectedTaskId, taskDetail, taskTree}: any) {
+function AgentsPage({tasks, selectedTaskId, setSelectedTaskId, taskDetail, taskTree, refresh}: any) {
   const roots = tasks.filter((t:Task) => !t.parent_task_id || !tasks.some((x:Task)=>x.id===t.parent_task_id));
   const [events, setEvents] = useState<any[]>([]);
+  const [cancelBusy, setCancelBusy] = useState(false);
+  const [cancelMsg, setCancelMsg] = useState<{kind:"ok"|"error"; text:string} | null>(null);
+  useEffect(() => { setCancelMsg(null); }, [selectedTaskId, taskDetail?.status]);
   useEffect(() => {
     if (!selectedTaskId) { setEvents([]); return; }
     let cancelled = false;
@@ -444,19 +500,47 @@ function AgentsPage({tasks, selectedTaskId, setSelectedTaskId, taskDetail, taskT
   const progress = events.filter(e => e.type === "task.progress").map(e => { try { return { ts: e.created_at, ...JSON.parse(e.data || "{}") }; } catch { return { ts: e.created_at, kind: "event" }; } });
   const life = events.filter(e => e.type !== "task.progress");
   const isActive = taskDetail && (taskDetail.status === "running" || taskDetail.status === "queued");
+  const canCancel = taskDetail && (taskDetail.status === "queued" || taskDetail.status === "running");
+
+  async function cancelSelected() {
+    if (!taskDetail?.id) return;
+    setCancelBusy(true);
+    setCancelMsg(null);
+    try {
+      await postJson(`/api/tasks/${taskDetail.id}/cancel`, {});
+      setCancelMsg({ kind: "ok", text: "Cancel requested." });
+      await refresh();
+    } catch (err) {
+      setCancelMsg({ kind: "error", text: `Cancel failed: ${String(err)}` });
+    } finally {
+      setCancelBusy(false);
+    }
+  }
+
   return (
     <div className="grid two">
       <div className="card">
         <div className="cardHeader"><div><h2 className="cardTitle">Agent tree</h2><p className="cardSub">Root tasks with their subagent work nested underneath.</p></div></div>
         {tasks.length === 0 && <div className="empty">No tasks.</div>}
-        {tasks.length > 0 && <TaskTree tasks={roots} depth={0} selectedTaskId={selectedTaskId} onSelect={setSelectedTaskId} />}
+        {tasks.length > 0 && <TaskTree nodes={roots} allTasks={tasks} depth={0} selectedTaskId={selectedTaskId} onSelect={setSelectedTaskId} />}
       </div>
       <div className="card">
         <div className="cardHeader"><div><h2 className="cardTitle">Task detail</h2><p className="cardSub">Inspect a run and its subtasks.</p></div></div>
         {!taskDetail && <div className="empty">Select a task to inspect.</div>}
         {taskDetail && (
           <div className="list">
-            <div className="listItem"><div className="listTop"><div className="listTitle">{taskDetail.title || taskDetail.goal}</div><span className={pillClass(taskDetail.status)}>{taskDetail.status}</span></div><div className="listMeta">Agent: {taskDetail.agent || "—"} · Created: {fmtTime(taskDetail.created_at)} · Updated: {fmtTime(taskDetail.updated_at)}</div><div className="listMeta mono">ID: {taskDetail.id}</div></div>
+            <div className="listItem">
+              <div className="listTop">
+                <div className="listTitle">{taskDetail.title || taskDetail.goal}</div>
+                <div className="split">
+                  <span className={pillClass(taskDetail.status)}>{taskDetail.status}</span>
+                  {canCancel && <button type="button" className="btn ghost" onClick={cancelSelected} disabled={cancelBusy}>{cancelBusy ? "Cancelling..." : "Cancel"}</button>}
+                </div>
+              </div>
+              <div className="listMeta">Agent: {taskDetail.agent || "—"} · Created: {fmtTime(taskDetail.created_at)} · Updated: {fmtTime(taskDetail.updated_at)}</div>
+              <div className="listMeta mono">ID: {taskDetail.id}</div>
+              {cancelMsg && <div className={`msg ${cancelMsg.kind}`}>{cancelMsg.text}</div>}
+            </div>
             <div>
               <div className="statLabel" style={{marginBottom:8}}>Live activity {isActive && <span className="pill running" style={{marginLeft:8}}>working…</span>}</div>
               {isActive && <div className="listMeta" style={{marginBottom:8}}>Elapsed: {fmtDuration(Date.now() - (taskDetail.started_at || taskDetail.created_at || Date.now()))}. The agent is running in the background; output streams below.</div>}
