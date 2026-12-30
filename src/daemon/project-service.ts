@@ -3,6 +3,9 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
+import { listWorktrees } from "./git-worktree-service.js";
+import type { WorktreeEntry } from "./git-worktree-service.js";
+
 export interface GitInfo {
   available: boolean;
   branch?: string;
@@ -11,6 +14,7 @@ export interface GitInfo {
   changedFiles?: number;
   lastCommit?: { hash: string; message: string; date?: string };
   status?: string;
+  worktrees?: WorktreeEntry[];
 }
 
 export interface ContextInfo {
@@ -154,6 +158,13 @@ export function getProject(db: DatabaseSync, id: string): any | undefined {
   return db.prepare("SELECT * FROM projects WHERE id = ?").get(id);
 }
 
+const ACTIVE_TASK_STATUSES = ["queued", "running", "waiting", "blocked"];
+
+function pathBasename(p: string): string {
+  const segments = p.split(/[\\/]/).filter(Boolean);
+  return segments.length > 0 ? segments[segments.length - 1] : p;
+}
+
 export function getProjectDetail(db: DatabaseSync, id: string): any | undefined {
   const project = getProject(db, id);
   if (!project) return undefined;
@@ -162,7 +173,19 @@ export function getProjectDetail(db: DatabaseSync, id: string): any | undefined 
   const context = getContextInfo(project.path);
   const tasks = db
     .prepare("SELECT * FROM tasks WHERE project_id = ? ORDER BY created_at DESC LIMIT 200")
-    .all(id);
+    .all(id) as Array<{ id: string; status: string }>;
+  if (gitInfo.available) {
+    gitInfo.worktrees = listWorktrees(project.path);
+    for (const entry of gitInfo.worktrees ?? []) {
+      const base = pathBasename(entry.path);
+      for (const task of tasks) {
+        if (base === task.id) {
+          entry.taskId = task.id;
+          entry.active = ACTIVE_TASK_STATUSES.includes(task.status);
+        }
+      }
+    }
+  }
   return { project, stats, git: gitInfo, context, tasks };
 }
 

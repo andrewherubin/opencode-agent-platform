@@ -11,6 +11,17 @@ export interface WorktreeInfo {
   error?: string;
 }
 
+export interface WorktreeEntry {
+  path: string;
+  branch?: string;
+  detached?: boolean;
+  bare?: boolean;
+  isMain?: boolean;
+  prunable?: boolean;
+  taskId?: string;
+  active?: boolean;
+}
+
 export interface GitHygieneResult {
   isGit: boolean;
   projectPath: string;
@@ -95,6 +106,34 @@ function checkedOutBranches(projectPath: string): Set<string> {
     if (br) out.add(br);
   }
   return out;
+}
+
+export function listWorktrees(projectPath: string): WorktreeEntry[] {
+  if (!isGitRepo(projectPath)) return [];
+  const result = git(projectPath, ["worktree", "list", "--porcelain"]);
+  if (!result.ok || !result.output) return [];
+  const entries: WorktreeEntry[] = [];
+  for (const block of result.output.split(/\n\n+/)) {
+    const entry: WorktreeEntry = { path: "" };
+    for (const line of block.split(/\r?\n/)) {
+      if (line.startsWith("worktree ")) {
+        entry.path = line.slice("worktree ".length).trim();
+      } else if (line.startsWith("branch refs/heads/")) {
+        entry.branch = line.slice("branch refs/heads/".length).trim();
+      } else if (line === "detached") {
+        entry.detached = true;
+      } else if (line.startsWith("bare")) {
+        // git prints a bare marker (e.g. "bare"); treat it as bare = true.
+        entry.bare = true;
+      } else if (line.startsWith("prunable")) {
+        entry.prunable = true;
+      }
+    }
+    if (entry.path) entries.push(entry);
+  }
+  // The first block is the main (primary) worktree.
+  if (entries.length > 0) entries[0].isMain = true;
+  return entries;
 }
 
 function resolveBaseRef(projectPath: string, defaultBranch: string): string {

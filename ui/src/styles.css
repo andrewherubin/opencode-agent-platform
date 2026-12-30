@@ -90,6 +90,11 @@ tr:hover td { background: rgba(255,255,255,.02); }
 .pill.free { color:#b9d7ff; border-color:#35508f; background:#142247; }
 .pill.subscription { color:#e3c6ff; border-color:#5b3f7a; background:#21142e; }
 .pill.paid { color:#ffe3a3; border-color:#6a5a2f; background:#2a2312; }
+.pill.active { color:#b8f3d8; border-color:#2f6b57; background:#122a24; }
+.pill.old { color:#ffb8b8; border-color:#6b2f2f; background:#2a1212; }
+.pill.prunable { color:#f5cba7; border-color:#6a4a1e; background:#2a1e0a; }
+.pill.clean { color:#b8f3d8; border-color:#2f6b57; background:#122a24; }
+.pill.dirty { color:#ffe3a3; border-color:#6a5a2f; background:#2a2312; }
 
 .barChart { display:flex; flex-direction:column; gap:10px; }
 .barRow { display:grid; grid-template-columns: 120px 1fr 70px; gap:10px; align-items:center; }
@@ -123,3 +128,14 @@ pre { margin:0; white-space:pre-wrap; word-break:break-word; font-family: ui-mon
 .md ul, .md ol { padding-left: 20px; }
 .md a { color: var(--accent); }
 .mdWrap { max-height: 400px; overflow: auto; }
+
+.hoverOnly { opacity: 0; transition: opacity .15s ease; }
+.listItem:hover .hoverOnly, .card:hover .hoverOnly, .topbar:hover .hoverOnly { opacity: 1; }
+
+.gitTree { display:flex; gap:12px; margin-top:12px; }
+.gitTreeTrunk { width:24px; height:24px; }
+.gitTreeRow { display:flex; align-items:center; gap:8px; }
+.gitNode { width:8px; height:8px; border-radius:50%; flex-shrink:0; background:var(--accent); }
+.gitLabel { font-size:12px; white-space:nowrap; }
+.wtPath { font-size:11px; color:var(--muted); white-space:nowrap; opacity:0; transition:opacity .15s; }
+.gitTreeRow:hover .wtPath { opacity:1; }

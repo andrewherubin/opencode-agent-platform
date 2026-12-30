@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { marked } from "marked";
 import { LogsPage } from "./LogsPage";
+import { GitTree } from "./GitTree";
 
 type Page = "run" | "projects" | "agents" | "metrics" | "alerts" | "logs" | "settings";
 
@@ -9,7 +10,8 @@ interface Project {
   stats?: { total?: number; active?: number; completed?: number; failed?: number };
   git?: GitInfo;
 }
-interface GitInfo { available?: boolean; branch?: string; remote?: string; dirty?: boolean; changedFiles?: number; lastCommit?: { hash?: string; message?: string; date?: string }; status?: string }
+export interface WorktreeEntry { path: string; branch?: string; detached?: boolean; bare?: boolean; isMain?: boolean; prunable?: boolean; taskId?: string; active?: boolean; }
+interface GitInfo { available?: boolean; branch?: string; remote?: string; dirty?: boolean; changedFiles?: number; lastCommit?: { hash?: string; message?: string; date?: string }; status?: string; worktrees?: WorktreeEntry[] }
 interface ContextInfo { agentsMd?: boolean; skillsDir?: boolean; skills?: number; configFiles?: string[]; hasPackageJson?: boolean; hasTests?: boolean }
 interface ProjectDetail { project?: Project; stats?: Project["stats"]; git?: GitInfo; context?: ContextInfo; tasks?: Task[] }
 interface Task { id?: string; title?: string; goal?: string; status?: string; agent?: string | null; project_id?: string; project_path?: string; parent_task_id?: string | null; root_task_id?: string | null; created_at?: number; updated_at?: number; completed_at?: number; result?: string | null; policy?: string }
@@ -261,7 +263,7 @@ function RunPage(props: any) {
           {tasks.map((t:Task)=>(
             <button type="button" className="listItem" key={t.id} onClick={()=>onSelectTask(t.id)} style={{cursor:"pointer", textAlign:"left", width:"100%"}}>
               <div className="listTop"><div className="listTitle">{t.title || t.goal || "Untitled task"}</div><span className={pillClass(t.status)}>{t.status || "unknown"}</span></div>
-              <div className="listMeta">{t.agent || "agent"} · {fmtTime(t.updated_at || t.created_at)} · {shortId(t.id)}</div>
+              <div className="listMeta hoverOnly">{t.agent || "agent"} · {fmtTime(t.updated_at || t.created_at)} · {shortId(t.id)}</div>
             </button>
           ))}
         </div>
@@ -395,7 +397,7 @@ function ProjectsPage({projects, refresh, onSelect}: {projects: Project[]; refre
                 onKeyDown={(e)=>{ if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setDetailId(p.id); } }}
               >
                 <div className="listTop">
-                  <div><div className="listTitle">{p.name}</div><div className="listMeta mono">{p.path}</div></div>
+                  <div><div className="listTitle">{p.name}</div><div className="listMeta mono hoverOnly" title={p.path}>{p.path}</div></div>
                   <div className="split">
                     {p.git?.available ? <span className={`pill ${p.git.dirty ? "warn" : "ok"}`}>{p.git.branch}{p.git.dirty ? " *" : ""}</span> : <span className="pill">no git</span>}
                     <button type="button" className="btn ghost" onClick={(e)=>{e.stopPropagation(); onSelect(p);}} onKeyDown={(e)=>e.stopPropagation()}>Run</button>
@@ -465,14 +467,51 @@ function ProjectsPage({projects, refresh, onSelect}: {projects: Project[]; refre
           </div>
           <div className="grid twoEven">
             <div className="list">
-              <div className="listItem"><div className="statLabel">Git</div><div className="listMeta">{detail.git?.available ? <><span className={pillClass(detail.git.dirty ? "warn" : "completed")}>{detail.git.branch}{detail.git.dirty ? " (dirty)" : ""}</span> · {detail.git.changedFiles || 0} changes<div className="mono" style={{marginTop:6}}>{detail.git.remote || ""}</div><div style={{marginTop:6}}>{detail.git.lastCommit?.message || "no commits"} {detail.git.lastCommit?.hash ? `(${shortId(detail.git.lastCommit.hash)})` : ""}</div></> : <span className="pill warn">Not a git repository</span>}</div></div>
-              <div className="listItem"><div className="statLabel">Context</div><div className="split" style={{marginTop:8}}><span className={`pill ${detail.context?.agentsMd ? "ok" : "warn"}`}>AGENTS.md {detail.context?.agentsMd ? "present" : "missing"}</span><span className={`pill ${(detail.context?.skills||0)>0 ? "ok" : "warn"}`}>skills {detail.context?.skills || 0}</span><span className={`pill ${detail.context?.hasTests ? "ok" : "warn"}`}>tests {detail.context?.hasTests ? "yes" : "no"}</span></div><div className="listMeta">{detail.context?.configFiles?.join(", ") || "no config files"}</div></div>
+              <div className="listItem">
+                <div className="statLabel">Git</div>
+                <div className="listMeta" style={{marginTop:8}}>
+                  {detail.git?.available ? (
+                    <>
+                      <div className="split" style={{marginBottom:10}}>
+                        <span className="pill">{detail.git.branch || "(unknown)"}</span>
+                        <span className={`pill ${detail.git.dirty ? "dirty" : "clean"}`}>{detail.git.dirty ? "dirty" : "clean"}</span>
+                        <span className="pill">{detail.git.changedFiles || 0} changed</span>
+                        <span className="pill ok">main tracked</span>
+                      </div>
+                      <GitTree git={detail.git} worktrees={detail.git.worktrees} />
+                      <details style={{marginTop:10}}>
+                        <summary className="muted small" style={{cursor:"pointer"}}>Details</summary>
+                        <div style={{marginTop:8}}>
+                          {detail.git.remote && <div className="mono small" style={{marginBottom:6}} title={detail.git.remote}>{detail.git.remote}</div>}
+                          <div className="small muted" style={{marginBottom:6}}>
+                            {detail.git.lastCommit?.message || "no commits"}
+                            {detail.git.lastCommit?.hash ? <span className="mono"> ({shortId(detail.git.lastCommit.hash)})</span> : null}
+                          </div>
+                          {detail.git.status && <pre style={{marginTop:6, maxHeight:160, overflow:"auto"}}>{detail.git.status}</pre>}
+                        </div>
+                      </details>
+                    </>
+                  ) : <span className="pill warn">Not a git repository</span>}
+                </div>
+              </div>
+              <div className="listItem">
+                <div className="statLabel">Context</div>
+                <div className="split" style={{marginTop:8}}>
+                  <span className={`pill ${detail.context?.agentsMd ? "ok" : "warn"}`}>AGENTS.md {detail.context?.agentsMd ? "present" : "missing"}</span>
+                  <span className={`pill ${(detail.context?.skills||0)>0 ? "ok" : "warn"}`}>skills {detail.context?.skills || 0}</span>
+                  <span className={`pill ${detail.context?.hasTests ? "ok" : "warn"}`}>tests {detail.context?.hasTests ? "yes" : "no"}</span>
+                </div>
+                <details style={{marginTop:8}}>
+                  <summary className="muted small" style={{cursor:"pointer"}}>Config files</summary>
+                  <div className="listMeta" style={{marginTop:6}}>{detail.context?.configFiles?.join(", ") || "no config files"}</div>
+                </details>
+              </div>
             </div>
             <div>
               <div className="statLabel" style={{marginBottom:8}}>Project tasks</div>
               <div className="list">
                 {(detail.tasks || []).length === 0 && <div className="muted">No tasks for this project yet.</div>}
-                {(detail.tasks || []).slice(0,10).map((t: Task)=>(<div className="listItem" key={t.id}><div className="listTop"><div className="listTitle">{t.title || t.goal}</div><span className={pillClass(t.status)}>{t.status}</span></div><div className="listMeta">{t.agent || "agent"} · {fmtTime(t.updated_at || t.created_at)}</div></div>))}
+                {(detail.tasks || []).slice(0,10).map((t: Task)=>(<div className="listItem" key={t.id}><div className="listTop"><div className="listTitle">{t.title || t.goal}</div><span className={pillClass(t.status)}>{t.status}</span></div><div className="listMeta hoverOnly">{t.agent || "agent"} · {fmtTime(t.updated_at || t.created_at)}</div></div>))}
               </div>
             </div>
           </div>
@@ -497,7 +536,7 @@ function TaskTree({nodes, allTasks, depth, selectedTaskId, onSelect}: {nodes: Ta
               aria-pressed={selectedTaskId===t.id}
             >
               <div className="listTop"><div className="listTitle">{t.title || t.goal || "Untitled"}</div><span className={pillClass(t.status)}>{t.status}</span></div>
-              <div className="listMeta">{t.agent || "agent"} · {shortId(t.id)} · {fmtTime(t.updated_at || t.created_at)}</div>
+              <div className="listMeta hoverOnly">{t.agent || "agent"} · {shortId(t.id)} · {fmtTime(t.updated_at || t.created_at)}</div>
             </button>
             {children.length > 0 && <div style={{marginTop:8}}><TaskTree nodes={children} allTasks={allTasks} depth={depth+1} selectedTaskId={selectedTaskId} onSelect={onSelect} /></div>}
           </div>
@@ -588,7 +627,7 @@ function AgentsPage({tasks, selectedTaskId, setSelectedTaskId, taskDetail, taskT
                 </div>
               </div>
               <div className="listMeta">Agent: {taskDetail.agent || "—"} · Created: {fmtTime(taskDetail.created_at)} · Updated: {fmtTime(taskDetail.updated_at)}</div>
-              <div className="listMeta mono">ID: {taskDetail.id}</div>
+              <div className="listMeta mono hoverOnly">ID: {taskDetail.id}</div>
               {cancelMsg && <div className={`msg ${cancelMsg.kind}`}>{cancelMsg.text}</div>}
             </div>
 
@@ -624,16 +663,16 @@ function AgentsPage({tasks, selectedTaskId, setSelectedTaskId, taskDetail, taskT
                 {taskTree.filter((t:Task)=>t.id !== taskDetail.id).map((t:Task)=>(
                   <button type="button" className="listItem" key={t.id} onClick={()=>setSelectedTaskId(t.id)} style={{cursor:"pointer", textAlign:"left", width:"100%", borderColor: selectedTaskId===t.id ? "#4b6ab0" : undefined}}>
                     <div className="listTop"><div className="listTitle">{t.title || t.goal}</div><span className={pillClass(t.status)}>{t.status}</span></div>
-                    <div className="listMeta">{t.agent || "agent"} · {shortId(t.id)}</div>
+                    <div className="listMeta hoverOnly">{t.agent || "agent"} · {shortId(t.id)}</div>
                   </button>
                 ))}
               </div>
             </div>
 
-            <div>
-              <div className="statLabel" style={{marginBottom:8}}>Result</div>
+            <details>
+              <summary className="statLabel" style={{cursor:"pointer", marginBottom:8}}>Result (details)</summary>
               <div className="listItem mdWrap"><Markdown text={renderResult(taskDetail.result)} /></div>
-            </div>
+            </details>
 
             <div className="listItem">
               <div className="statLabel" style={{marginBottom:8}}>Follow up</div>

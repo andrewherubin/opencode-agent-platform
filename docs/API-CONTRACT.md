@@ -6,7 +6,8 @@ Base: `http://127.0.0.1:4097`
 - `GET /api/projects` → `{ items: Project[] }` where `Project = { id, name, path, created_at, updated_at, stats: { total, active, completed, failed }, git?: GitSummary }`
 - `POST /api/projects` `{ path, name? }` → `{ project }`
 - `GET /api/projects/:id` → `{ project, stats, git: GitInfo, context: ContextInfo, tasks: Task[] }`
-  - `GitInfo = { available, branch?, remote?, dirty?, changedFiles?, lastCommit?: { hash, message, date? }, status?: string }`
+  - `GitInfo = { available, branch?, remote?, dirty?, changedFiles?, lastCommit?: { hash, message, date? }, status?, worktrees?: WorktreeEntry[] }`
+  - `WorktreeEntry = { path, branch?, detached?, bare?, isMain?, prunable?, taskId?, active? }`
   - `ContextInfo = { agentsMd: boolean, skillsDir: boolean, skills: number, configFiles: string[], hasPackageJson: boolean, hasTests: boolean }`
 - `POST /api/projects/:id/scan` → same shape as detail (fresh scan)
 - `POST /api/projects/:id/git-sync` -> `{ ok, result: GitHygieneResult, detail }` (safe hygiene: `git fetch --prune --tags`, ff-only local default branch when clean/on-default/not-diverged, delete merged local branches; never force-reset)
