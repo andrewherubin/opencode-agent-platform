@@ -27,6 +27,9 @@ jobs:
       - name: Install UI dependencies
         run: npm --prefix ui ci
 
+      - name: Install OpenCode CLI (for integration tests)
+        run: npm install --global @opencode/cli@2.6.7
+
       - name: Typecheck
         run: npm run typecheck
 
@@ -44,3 +47,6 @@ jobs:
 
       - name: Build UI
         run: npm run ui:build
+
+      - name: Integration tests
+        run: npm run test:integration

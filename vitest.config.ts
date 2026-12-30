@@ -7,7 +7,7 @@ export default defineConfig({
     globals: false,
     coverage: {
       provider: "v8",
-      reporter: ["text", "json-summary", "html"],
+      reporter: ["text", "text-summary", "json-summary", "html"],
       include: ["src/**/*.ts"],
       thresholds: {
         global: {
