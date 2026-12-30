@@ -329,12 +329,10 @@ export default Plugin.define({
     try {
       const settingsRes = await daemon.get<any>("/api/settings");
       const daemonSettings = asRecord(settingsRes?.settings) ?? asRecord(settingsRes);
-      const daemonLocalModel = asString(daemonSettings?.localModel);
-      const daemonContext = asNumber(daemonSettings?.lmsContextLength);
-      if (daemonLocalModel !== undefined) config.localModel = daemonLocalModel;
-      if (daemonContext !== undefined) config.lmsContextLength = Math.round(daemonContext);
+      // Local LLM is disabled by default and cannot be enabled from the UI.
+      // Keep env-var override for advanced use only.
+      config.localFallback = false;
       if (typeof daemonSettings?.allowPaid === "boolean") config.allowPaid = daemonSettings.allowPaid;
-      if (typeof daemonSettings?.localFallback === "boolean") config.localFallback = daemonSettings.localFallback;
       const daemonOutputReserve = asNumber(daemonSettings?.outputReserve);
       if (daemonOutputReserve !== undefined) config.outputReserve = Math.round(daemonOutputReserve);
       const daemonManualModel = daemonSettings?.manualModel;

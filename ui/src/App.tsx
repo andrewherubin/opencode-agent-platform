@@ -771,12 +771,10 @@ function SettingsPage({health, healthErr}: any) {
     <div className="grid" style={{gap:16}}>
       <div className="grid twoEven">
         <div className="card">
-          <div className="cardHeader"><div><h2 className="cardTitle">Routing & local model</h2><p className="cardSub">Applies to Quarterdeck routing. Restart/plugin reload may be needed for some values.</p></div></div>
+          <div className="cardHeader"><div><h2 className="cardTitle">Routing</h2><p className="cardSub">Applies to Quarterdeck routing. Restart/plugin reload may be needed for some values.</p></div></div>
           <form onSubmit={save} className="formGrid">
             <div><label>Allow paid models</label><select value={settings.allowPaid ? "true" : "false"} onChange={e=>setSettings({...settings, allowPaid: e.target.value==="true"})}><option value="true">Yes (paid after local/free/subscription)</option><option value="false">No</option></select></div>
-            <div><label>Enable local LLM (LM Studio/Ollama)</label><select value={settings.localFallback ? "true":"false"} onChange={e=>setSettings({...settings, localFallback: e.target.value==="true"})}><option value="false">No (OpenCode providers only)</option><option value="true">Yes</option></select></div>
-            <div><label>Local model</label><input value={settings.localModel || ""} onChange={e=>setSettings({...settings, localModel: e.target.value})} /></div>
-            <div><label>Local context length</label><input type="number" value={settings.lmsContextLength ?? 0} onChange={e=>setSettings({...settings, lmsContextLength: Number(e.target.value)})} /></div>
+            <div className="listMeta" style={{gridColumn:"1/-1"}}>Local LLM (LM Studio/Ollama) is disabled. Only OpenCode providers are used.</div>
             <div><label>Output reserve (tokens)</label><input type="number" value={settings.outputReserve ?? 4096} onChange={e=>setSettings({...settings, outputReserve: Number(e.target.value)})} /></div>
             <div><label>Manual model pin (optional)</label><input value={settings.manualModel || ""} onChange={e=>setSettings({...settings, manualModel: e.target.value})} placeholder="provider/model" /></div>
             <div><label>Retention days</label><input type="number" value={settings.retentionDays ?? 90} onChange={e=>setSettings({...settings, retentionDays: Number(e.target.value)})} /></div>

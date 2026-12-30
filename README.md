@@ -47,7 +47,7 @@ Environment variables (prefix `SMART_ROUTER_` for router settings, `AGENT_PLATFO
 | `AGENT_PLATFORM_PORT` | `4097` | Daemon listen port |
 | `AGENT_PLATFORM_DB` | `<home>/platform.db` | SQLite database path |
 | `AGENT_PLATFORM_URL` | `http://127.0.0.1:4097` | Daemon URL used by plugin/CLI |
-| `SMART_ROUTER_LOCAL_FALLBACK` | `false` | Enable local LLM usage (LM Studio/Ollama). Disabled by default so only OpenCode providers are used. |
+| `SMART_ROUTER_LOCAL_FALLBACK` | `false` | (Advanced) Enable local LLM usage (LM Studio/Ollama). Disabled by default; not exposed in the UI. |
 | `SMART_ROUTER_LOCAL_MODEL` | *(auto-detect)* | Pin a specific local model (LM Studio). Only used when local LLM usage is enabled. |
 | `SMART_ROUTER_LMS_CONTEXT` | `0` (auto) | Local model context length cap for routing/loading; `0` uses the model's reported context |
 | `SMART_ROUTER_ALLOW_PAID` | `true` | Allow paid models |
