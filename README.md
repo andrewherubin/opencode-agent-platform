@@ -61,6 +61,16 @@ Environment variables (prefix `SMART_ROUTER_` for router settings, `AGENT_PLATFO
 Logs are durable JSONL files under `<AGENT_PLATFORM_HOME>/logs/` (daemon daily files, desktop shell
 log) plus the plugin log (`SMART_ROUTER_LOG_FILE`, forwarded to the daemon when connected).
 
+## Isolated dev work
+
+Agents and experiments should not touch your main checkout. Create an isolated git worktree:
+
+\`\`\`sh
+node scripts/dev-worktree.mjs my-feature
+\`\`\`
+
+This creates `.quarterdeck/worktrees/dev-my-feature` on branch `dev/my-feature`. Open that folder in OpenCode instead of the main repo. Daemon tasks already run in isolated worktrees automatically.
+
 ```sh
 agentos logs --level warn --since 24h
 agentos logs export --since 7d --out logs.json
