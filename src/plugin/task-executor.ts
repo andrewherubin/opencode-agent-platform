@@ -1,5 +1,9 @@
 import type { Plugin } from "@opencode/plugin";
 
+function ensureSessionID(id: string): string {
+  return id.startsWith("ses") ? id : `ses${id}`;
+}
+
 type Ctx = Parameters<Parameters<typeof Plugin.define>[0]["setup"]>[0];
 
 export interface TaskExecutorOptions {
@@ -84,7 +88,8 @@ export class TaskExecutor {
 
     const prompt = `Task: ${task.goal}\n\nWork in this repository. When done, report a concise summary: files changed, tests run, risks.`;
     try {
-      await (this.ctx as any).session.prompt({ sessionID: sessionId, text: prompt });
+      const normalizedSessionID = ensureSessionID(sessionId);
+      await (this.ctx as any).session.prompt({ sessionID: normalizedSessionID, text: prompt });
       await fetch(`${this.daemonBaseUrl}/api/tasks/${task.id}/status`, {
         method: "POST",
         headers: { "content-type": "application/json" },

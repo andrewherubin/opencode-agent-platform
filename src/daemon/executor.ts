@@ -7,6 +7,10 @@ import { generalWorkspaceDir } from "./paths.js";
 import { createLogger, type Logger } from "../core/logger.js";
 import { createTaskWorktree, isGitRepo } from "./git-worktree-service.js";
 
+function ensureSessionID(id: string): string {
+  return id.startsWith("ses") ? id : `ses${id}`;
+}
+
 export interface ExecutorOptions {
   db?: DatabaseSync;
   database?: DatabaseSync;
@@ -230,12 +234,13 @@ export class Executor {
         typeof policy?.sessionID === "string" && policy.sessionID.trim()
           ? policy.sessionID.trim()
           : task.id;
+      const normalizedSessionID = ensureSessionID(ocSessionID);
       const result = await this.runner({
         prompt,
         projectPath: effectiveProjectPath,
         agent: task.agent ?? this.agent,
         model: this.model,
-        sessionID: ocSessionID,
+        sessionID: normalizedSessionID,
         taskID: task.id,
         timeoutMs: this.timeoutMs,
         logger: this.logger.child("opencode"),
