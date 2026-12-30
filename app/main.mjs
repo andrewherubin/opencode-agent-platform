@@ -548,6 +548,22 @@ function createWindow() {
     return { action: "deny" };
   });
 
+  mainWindow.webContents.on("will-navigate", (event, url) => {
+    // Keep the Quarterdeck UI in place: any navigation away from the local
+    // dashboard is an external link (e.g. a PR URL). Open it in the default
+    // browser instead of replacing the app, so there is always a way back.
+    let external = true;
+    try {
+      external = new URL(url).origin !== new URL(BASE_URL).origin;
+    } catch {
+      // treat unparseable URLs as external
+    }
+    if (external) {
+      event.preventDefault();
+      shell.openExternal(url);
+    }
+  });
+
   mainWindow.on("close", (e) => {
     if (!quitting) {
       e.preventDefault();

@@ -23,6 +23,7 @@ describe("executor", () => {
       });
 
       await executor.tick();
+      await executor.waitForIdle();
 
       expect(seen).toHaveLength(1);
       expect(seen[0].projectPath).toBe(generalWorkspace);
@@ -64,6 +65,7 @@ describe("executor", () => {
       });
 
       await executor.tick();
+      await executor.waitForIdle();
 
       expect(seen).toHaveLength(0);
       const updated = getTask(db, task.id);
@@ -73,6 +75,43 @@ describe("executor", () => {
       expect(fs.readFileSync(path.join(repo, "README.md"), "utf8")).toBe("dirty\n");
     } finally {
       fs.rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
+  it("launches all ready tasks rather than blocking on the first", async () => {
+    const db = openDatabase(":memory:");
+    const generalWorkspace = fs.mkdtempSync(path.join(os.tmpdir(), "quarterdeck-conc-"));
+    try {
+      const a = createTask(db, { goal: "task a" });
+      const b = createTask(db, { goal: "task b" });
+
+      let release: (() => void) | undefined;
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+
+      const started: string[] = [];
+      const executor = new Executor(db, {
+        generalWorkspace,
+        maxConcurrent: 8,
+        runner: async (input) => {
+          started.push(input.prompt);
+          await gate;
+          return { code: 0, stdout: "", stderr: "", timedOut: false };
+        },
+      });
+
+      await executor.tick();
+
+      // Both tasks were claimed and started without waiting for the first to finish.
+      expect(started).toHaveLength(2);
+      expect(getTask(db, a.id)?.status).toBe("running");
+      expect(getTask(db, b.id)?.status).toBe("running");
+
+      release?.();
+      await executor.waitForIdle();
+      expect(getTask(db, a.id)?.status).toBe("completed");
+      expect(getTask(db, b.id)?.status).toBe("completed");
+    } finally {
+      fs.rmSync(generalWorkspace, { recursive: true, force: true });
     }
   });
 
