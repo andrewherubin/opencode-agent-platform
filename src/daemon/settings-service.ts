@@ -25,7 +25,7 @@ export function defaultSettings(): PlatformSettings {
   const contextRaw = Number(process.env.SMART_ROUTER_LMS_CONTEXT ?? 0);
   return {
     allowPaid: process.env.SMART_ROUTER_ALLOW_PAID !== "0",
-    localModel: process.env.SMART_ROUTER_LOCAL_MODEL || "nvidia/nemotron-3-nano-4b",
+    localModel: process.env.SMART_ROUTER_LOCAL_MODEL || "",
     lmsContextLength: Number.isFinite(contextRaw) && contextRaw >= 0 ? Math.round(contextRaw) : 0,
     outputReserve: Number(process.env.SMART_ROUTER_OUTPUT_RESERVE ?? 4096) || 4096,
     localFallback: process.env.SMART_ROUTER_LOCAL_FALLBACK !== "0",

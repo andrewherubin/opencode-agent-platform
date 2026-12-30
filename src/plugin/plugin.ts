@@ -98,24 +98,58 @@ function buildHost(args: {
   storage: { get(key: string): Promise<unknown>; set(key: string, value: unknown): Promise<void> };
   ctx: any;
   log: (line: string) => void;
+  discoveredModel?: { id: string; contextLength?: number; maxContextLength?: number; loaded: boolean };
 }): RouterHost {
-  const { local, daemon, storage, ctx, log } = args;
+  const { local, daemon, storage, ctx, log, discoveredModel } = args;
 
   const host: RouterHost = {
     async listModels(): Promise<readonly any[]> {
+      let models: any[] = [];
       try {
         if (ctx?.model?.list) {
           const listed = await ctx.model.list();
-          if (Array.isArray(listed)) return listed as any[];
-          // Some SDK shapes return {items: []} or {models: []}
-          const rec = asRecord(listed);
-          const items = rec?.items ?? rec?.models ?? rec?.data;
-          if (Array.isArray(items)) return items as any[];
+          if (Array.isArray(listed)) models = listed as any[];
+          else {
+            // Some SDK shapes return {items: []} or {models: []}
+            const rec = asRecord(listed);
+            const items = rec?.items ?? rec?.models ?? rec?.data;
+            if (Array.isArray(items)) models = items as any[];
+          }
         }
       } catch (error) {
         log(`warn agent-platform listModels failed error=${String(error)}`);
       }
-      return [];
+
+      // Ensure the discovered LM Studio model is present even if OpenCode's
+      // inventory hasn't picked it up (e.g. server started after OpenCode).
+      if (discoveredModel?.id) {
+        const id = discoveredModel.id;
+        const exists = models.some((m) => {
+          const r = asRecord(m);
+          const mid = asString(r?.id) ?? asString(r?.modelID);
+          const pid = asString(r?.providerID);
+          return pid === "lmstudio" && typeof mid === "string" && mid.toLowerCase() === id.toLowerCase();
+        });
+        if (!exists) {
+          models = [
+            ...models,
+            {
+              id,
+              providerID: "lmstudio",
+              name: id,
+              cost: [],
+              limit: {
+                context: discoveredModel.contextLength ?? discoveredModel.maxContextLength ?? 0,
+                output: 8192,
+              },
+              capabilities: { tools: true, input: ["text"], output: ["text"] },
+              status: "active",
+              enabled: true,
+            },
+          ];
+        }
+      }
+      return models;
     },
 
     async listProviders(): Promise<readonly any[]> {
@@ -265,7 +299,7 @@ export default Plugin.define({
    if (process.env.AGENT_PLATFORM_DISABLED === "1" || process.env.AGENT_PLATFORM_DISABLED === "true") {
      return;
    }
-    const config = resolveConfig((ctx as any).options ?? {}, process.env);
+    let config = resolveConfig((ctx as any).options ?? {}, process.env);
     const forwarder = new LogForwarder({
       baseURL: process.env.AGENT_PLATFORM_URL,
       token: process.env.AGENT_PLATFORM_TOKEN,
@@ -290,11 +324,25 @@ export default Plugin.define({
       log(`warn agent-platform daemon autostart error=${String(error)}`);
     });
 
+    // Sync local model settings from the daemon so the plugin uses the same
+    // configuration the user edited in the dashboard.
+    try {
+      const settingsRes = await daemon.get<any>("/api/settings");
+      const daemonSettings = asRecord(settingsRes?.settings) ?? asRecord(settingsRes);
+      const daemonLocalModel = asString(daemonSettings?.localModel);
+      const daemonContext = asNumber(daemonSettings?.lmsContextLength);
+      if (daemonLocalModel !== undefined) config.localModel = daemonLocalModel;
+      if (daemonContext !== undefined) config.lmsContextLength = Math.round(daemonContext);
+    } catch {
+      // Daemon unavailable; fall back to env-based config.
+    }
+
+    const userContextCap = config.lmsContextLength > 0 ? config.lmsContextLength : 0;
     const local = new LocalManager({
       baseURL: config.localBaseURL,
       model: config.localModel,
       lmsBin: config.lmsBin || undefined,
-      contextLength: config.lmsContextLength,
+      contextLength: userContextCap, // 0 = let LM Studio decide
       gpu: config.lmsGpu,
       ttlSeconds: config.lmsTtlSeconds,
       probeTimeoutMs: config.probeTimeoutMs,
@@ -303,14 +351,32 @@ export default Plugin.define({
       log,
     });
 
+    // Discover local model from LM Studio when not pinned.
+    const discovered = await local.discoverModel(config.localModel).catch(() => undefined);
+    if (!config.localModel.trim() && discovered?.id) {
+      config.localModel = discovered.id;
+      log(`info agent-platform discovered local model=${discovered.id} ctx=${discovered.contextLength ?? "unknown"}`);
+    }
+    // For routing, use the real context length when no explicit cap was set.
+    if (userContextCap === 0 && discovered?.contextLength && discovered.contextLength > 0) {
+      config.lmsContextLength = discovered.contextLength;
+    }
+
     const storage = createStorageFallback(ctx);
-    const host = buildHost({ local, daemon, storage, ctx, log });
+    const host = buildHost({ local, daemon, storage, ctx, log, discoveredModel: discovered });
     const router = new SmartRouter(config, host);
 
     try {
       await router.init();
     } catch (error) {
       log(`warn agent-platform router init failed error=${String(error)}`);
+    }
+
+    // Start the local model early so OpenCode's inventory can pick it up.
+    if (config.localModel.trim()) {
+      void local.ensure(config.localModel).catch((error) => {
+        log(`warn agent-platform local ensure failed error=${String(error)}`);
+      });
     }
 
     const cleanups: Array<() => void | Promise<void>> = [];
