@@ -137,11 +137,15 @@ export class Executor {
       effectiveProjectPath = worktreeInfo.worktreePath;
       branch = worktreeInfo.branch;
       if (worktreeInfo.error) {
-        this.logger.warn("task.worktree_failed", "Failed to create task worktree; running in project path", {
+        const message = `Task worktree isolation failed; refusing to run in main project path (${worktreeInfo.error})`;
+        this.logger.error("task.worktree_failed", message, {
           taskID: task.id,
           projectPath,
           error: worktreeInfo.error,
         });
+        updateTaskStatus(this.db, task.id, "failed", { reason: message });
+        this.emitEvent("task.failed", task.id, { reason: message });
+        return;
       }
     }
 
