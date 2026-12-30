@@ -263,7 +263,9 @@ export class LocalManager {
       if (targetLoaded && ids.some((id) => sameId(id, model))) return true;
     }
 
-    const args = ["load", model, "--context-length", String(this.opts.contextLength), "--gpu", this.opts.gpu, "-y"];
+    const args = ["load", model];
+    if (this.opts.contextLength > 0) args.push("--context-length", String(this.opts.contextLength));
+    args.push("--gpu", this.opts.gpu, "-y");
     if (this.opts.ttlSeconds > 0) args.push("--ttl", String(this.opts.ttlSeconds));
     const loaded = await this.run(binary, args, this.opts.loadTimeoutMs);
     if (loaded.code !== 0) {
@@ -276,7 +278,8 @@ export class LocalManager {
     if (!resident || !probed) return false;
 
     if (this.opts.exclusive !== false) await this.evictOtherLlms(model, binary);
-    this.log(`local model ready: ${model} (ctx=${this.opts.contextLength}, ttl=${this.opts.ttlSeconds}s)`);
+    const ctxLabel = this.opts.contextLength > 0 ? String(this.opts.contextLength) : "auto";
+    this.log(`local model ready: ${model} (ctx=${ctxLabel}, ttl=${this.opts.ttlSeconds}s)`);
     return true;
   }
 

@@ -132,6 +132,32 @@ describe("normalizeModels", () => {
       expect(qwen?.tierLabel).toBe("local");
     }
   });
+
+  it("keeps a local model's reported context when no cap is configured", () => {
+    const normalized = normalizeModels(
+      [{ id: "qwen3-8b", providerID: "lmstudio", name: "Qwen3 8B", limit: { context: 50176, output: 8192 } }],
+      [{ id: "lmstudio", activation: "enabled" }],
+    );
+    expect(normalized[0]?.context).toBe(50176);
+  });
+
+  it("caps local model context only when localContextLength is explicitly set", () => {
+    const normalized = normalizeModels(
+      [{ id: "qwen3-8b", providerID: "lmstudio", name: "Qwen3 8B", limit: { context: 50176, output: 8192 } }],
+      [{ id: "lmstudio", activation: "enabled" }],
+      { localContextLength: 8192 },
+    );
+    expect(normalized[0]?.context).toBe(8192);
+  });
+
+  it("does not cap local model context when localContextLength is 0 (auto)", () => {
+    const normalized = normalizeModels(
+      [{ id: "qwen3-8b", providerID: "lmstudio", name: "Qwen3 8B", limit: { context: 50176, output: 8192 } }],
+      [{ id: "lmstudio", activation: "enabled" }],
+      { localContextLength: 0 },
+    );
+    expect(normalized[0]?.context).toBe(50176);
+  });
 });
 
 describe("rankCandidates", () => {

@@ -101,7 +101,7 @@ export function resolveConfig(
     localFallback: boolValue(firstDefined(opt("localFallback"), envRaw("SMART_ROUTER_LOCAL_FALLBACK")), true),
     localModel,
     lmsBin: stringValue(firstDefined(opt("lmsBin"), envRaw("SMART_ROUTER_LMS_BIN")), ""),
-    lmsContextLength: Math.round(numberValue(firstDefined(opt("lmsContextLength"), envRaw("SMART_ROUTER_LMS_CONTEXT")), 8192, 512, 131_072)),
+    lmsContextLength: Math.round(numberValue(firstDefined(opt("lmsContextLength"), envRaw("SMART_ROUTER_LMS_CONTEXT")), 0, 0, 131_072)),
     lmsGpu: stringValue(firstDefined(opt("lmsGpu"), envRaw("SMART_ROUTER_LMS_GPU")), "max"),
     lmsTtlSeconds: Math.round(numberValue(firstDefined(opt("lmsTtlSeconds"), envRaw("SMART_ROUTER_LMS_TTL")), 600, 0, 86_400)),
     localBaseURL: stringValue(firstDefined(opt("localBaseURL"), envRaw("SMART_ROUTER_LMS_URL")), DEFAULT_LOCAL_URL),
