@@ -90,6 +90,7 @@ The dashboard has a **Logs** page with the same filters, JSON export, recent dia
 ```sh
 npm run typecheck
 npm run test:unit
+npm run test:coverage  # unit tests + coverage report
 npm run test:integration   # requires opencode CLI
 npm test                   # build + all tests
 ```
