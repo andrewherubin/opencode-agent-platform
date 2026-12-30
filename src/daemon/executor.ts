@@ -137,11 +137,15 @@ export class Executor {
       effectiveProjectPath = worktreeInfo.worktreePath;
       branch = worktreeInfo.branch;
       if (worktreeInfo.error) {
-        this.logger.warn("task.worktree_failed", "Failed to create task worktree; running in project path", {
+        const message = `Task worktree isolation failed; refusing to run in main project path (${worktreeInfo.error})`;
+        this.logger.error("task.worktree_failed", message, {
           taskID: task.id,
           projectPath,
           error: worktreeInfo.error,
         });
+        updateTaskStatus(this.db, task.id, "failed", { reason: message });
+        this.emitEvent("task.failed", task.id, { reason: message });
+        return;
       }
     }
 
@@ -232,24 +236,38 @@ export class Executor {
   private buildPrompt(task: { id: string; goal: string; agent: string | null }, projectPath: string, branch: string): string {
     const base = task.goal;
     if (!this.useWorktrees || !isGitRepo(projectPath)) return base;
+    const placeholder = branch.startsWith("(") && branch.endsWith(")");
     const lines: string[] = [
       base,
       "",
       "Git and PR requirements (required for this task):",
       "- Inspect `git status` first. Do not disturb, revert, or commit pre-existing unrelated changes; stage ONLY the files you changed.",
-      `- You are working in an isolated worktree on branch \`${branch}\`. Never commit to or push the main branch.`,
-      `- Create a new branch from the current HEAD if needed: \`git switch -c <name>\` (or \`git checkout -b <name>\`).`,
-      `- Commit with a conventional message, e.g. \`feat: <summary>\`.`,
-      "- Never force-push and never rewrite history.",
-      "- Keep the main branch up to date: before starting, run `git fetch origin` and fast-forward local main if clean.",
-      `- Push the branch: \`git push -u origin ${branch}\`.`,
-      "- Open a pull request with the GitHub CLI:",
-      `  \`gh pr create --title "<title>" --body "..."\` (base the default branch, head ${branch}).`,
+    ];
+    if (placeholder) {
+      lines.push(
+        `- Worktree isolation was not available (${branch}). Do NOT commit to or push the main/master branch.`,
+        "- Create a new branch from the current HEAD for this task: `git switch -c <name>` (or `git checkout -b <name>`).",
+        "- Commit on that branch with a conventional message, e.g. `feat: <summary>`.",
+        "- Push that branch: `git push -u origin <name>`.",
+        "- Open a pull request with the GitHub CLI: `gh pr create --title \"<title>\" --body \"...\"` (base the default branch, head <name>).",
+      );
+    } else {
+      lines.push(
+        `- You are working in an isolated git worktree on task branch \`${branch}\` (already checked out). Do not switch to main/master or modify other worktrees.`,
+        `- Stay on \`${branch}\` for this task. Do not create or switch to a different branch unless absolutely necessary; if you do, use that branch name consistently for push and PR.`,
+        `- Commit on \`${branch}\` with a conventional message, e.g. \`feat: <summary>\`.`,
+        "- Never force-push and never rewrite history.",
+        `- Push the branch: \`git push -u origin ${branch}\`.`,
+        "- Open a pull request with the GitHub CLI:",
+        `  \`gh pr create --title "<title>" --body "..."\` (base the default branch, head \`${branch}\`).`,
+      );
+    }
+    lines.push(
       "- The PR body must include: task id, root cause/summary, files changed, and tests run.",
       "- If `gh` is unavailable or not authenticated, write the PR body to a file and report the pushed branch plus manual PR instructions instead of failing silently.",
       "- Include the PR URL (or branch name + PR body path) in your final report.",
       "- After completing the task, ensure the worktree is clean (no uncommitted changes left behind).",
-    ];
+    );
     return lines.join("\n");
   }
 
