@@ -19,5 +19,6 @@ Use when a task needs planning, multiple changes, or subagents.
 ## Rules
 - Parent owns git (no commit/push/merge/rebase/stash/branch-switch unless explicitly approved).
 - Subagents get narrow scope and owned files; no git writes.
+- **When tasks involve git, prefer isolated worktrees:** have each subagent work on a dedicated branch/worktree branched from the default/base branch so their changes don't conflict with the main checkout or other concurrent tasks.
 - Verify with tests/build before declaring done.
 - If a subtask is ambiguous or crosses ownership boundaries, stop and clarify rather than guessing.
