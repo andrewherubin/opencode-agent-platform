@@ -258,6 +258,33 @@ function ProjectsPage({projects, refresh, onSelect}: {projects: Project[]; refre
     try { const r = await postJson<{project: Project}>("/api/projects", { path: newPath.trim(), name: newName.trim() || undefined }); setNewPath(""); setNewName(""); setMsg({kind:"ok", text:"Project added"}); await refresh(); setDetailId(r.project.id); } catch (err) { setMsg({kind:"error", text:String(err)}); }
   }
   async function scan() { if (!detailId) return; setBusy(true); try { const d = await postJson<ProjectDetail>(`/api/projects/${detailId}/scan`, {}); setDetail(d); setMsg({kind:"ok", text:"Scanned."}); } catch (err) { setMsg({kind:"error", text:String(err)}); } finally { setBusy(false); } }
+  async function syncGit() {
+    if (!detailId) return;
+    setBusy(true);
+    try {
+      const r = await postJson<any>(`/api/projects/${detailId}/git-sync`, {});
+      if (r?.detail) setDetail(r.detail);
+      const result = r?.result;
+      if (result) {
+        const parts: string[] = [];
+        if (result.fetched) parts.push("fetched/pruned");
+        if (result.fastForwarded) parts.push("fast-forwarded main");
+        else if (result.fastForwardSkipped) parts.push(result.fastForwardSkipped);
+        if (Array.isArray(result.mergedLocalBranchesDeleted) && result.mergedLocalBranchesDeleted.length > 0) {
+          parts.push(`deleted merged branches: ${result.mergedLocalBranchesDeleted.join(", ")}`);
+        }
+        if (Array.isArray(result.errors) && result.errors.length > 0) parts.push(`errors: ${result.errors.join("; ")}`);
+        setMsg({ kind: result.errors?.length ? "error" : "ok", text: parts.join(" · ") || "Git sync complete." });
+      } else {
+        setMsg({ kind: "ok", text: "Git sync complete." });
+      }
+      await refresh();
+    } catch (err) {
+      setMsg({ kind: "error", text: String(err) });
+    } finally {
+      setBusy(false);
+    }
+  }
   async function onboard(mode: "agent"|"local") {
     if (!detailId) return; setBusy(true);
     try { const r = await postJson<{task?: Task; applied?: string[]}>(`/api/projects/${detailId}/onboard`, { mode }); if (mode === "local") { setMsg({kind:"ok", text:`Applied locally: ${(r.applied||[]).join(", ") || "nothing to add"}`}); } else { setMsg({kind:"ok", text:`Onboarding agent started (task ${shortId(r.task?.id)})`}); } await refresh(); await loadDetail(detailId); } catch (err) { setMsg({kind:"error", text:String(err)}); } finally { setBusy(false); }
@@ -314,7 +341,7 @@ function ProjectsPage({projects, refresh, onSelect}: {projects: Project[]; refre
         </div>
 
         <div className="card">
-          <div className="cardHeader"><div><h2 className="cardTitle">Registered projects</h2><p className="cardSub">Click a project to inspect and onboard it.</p></div></div>
+          <div className="cardHeader"><div><h2 className="cardTitle">Registered projects</h2><p className="cardSub">Click a project to inspect and onboard it.</p></div><button className="btn ghost" onClick={async()=>{ setBusy(true); try { const r = await postJson<any>("/api/projects/git-sync", {}); const n = (r?.items||[]).length; setMsg({kind:"ok", text:`Synced git for ${n} project(s).`}); await refresh(); if (detailId) await loadDetail(detailId); } catch(err){ setMsg({kind:"error", text:String(err)});} finally { setBusy(false);} }} disabled={busy}>Sync all git</button></div>
           <div className="list">
             {projects.length === 0 && <div className="empty">No projects yet. Add one, or run the general agent without a project.</div>}
             {projects.map(p => (
@@ -382,6 +409,7 @@ function ProjectsPage({projects, refresh, onSelect}: {projects: Project[]; refre
             <div><h2 className="cardTitle">{detail.project?.name}</h2><p className="cardSub mono">{detail.project?.path}</p></div>
             <div className="split">
               <button className="btn ghost" onClick={scan} disabled={busy}>Scan</button>
+              <button className="btn ghost" onClick={syncGit} disabled={busy}>Sync git</button>
               <button className="btn primary" onClick={()=>onboard("agent")} disabled={busy}>Onboard with agent</button>
               <button className="btn ghost" onClick={()=>onboard("local")} disabled={busy}>Apply local template</button>
               <button className="btn ghost" onClick={()=>detail.project?.id && remove(detail.project.id)}>Delete</button>

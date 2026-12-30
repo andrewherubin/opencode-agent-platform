@@ -23,6 +23,7 @@ Usage:
   agentos task list [--project <path>] [--status <status>]
   agentos task show <id>
   agentos task cancel <id>
+  agentos projects sync [--id <projectId>]
   agentos logs [--level debug|info|warn|error] [--since 24h] [--scope <prefix>] [--q <text>] [--limit <n>]
   agentos logs export [--out <path>] [same filters as logs]
   agentos bugfix "<description>" [--title <title>] [--since 24h] [--level warn] [--project <path>] [--agent <name>] [--no-pr] [--wait]
@@ -316,6 +317,18 @@ async function cmdAlerts(): Promise<void> {
   out(body);
 }
 
+async function cmdProjectsSync(argv: string[]): Promise<void> {
+  const { flags } = parseFlags(argv);
+  const id = asString(flags.id);
+  if (id) {
+    const body = await request(`/api/projects/${encodeURIComponent(id)}/git-sync`, { method: "POST" });
+    out(body);
+    return;
+  }
+  const body = await request("/api/projects/git-sync", { method: "POST" });
+  out(body);
+}
+
 async function cmdUi(): Promise<void> {
   // Dashboard is served by the daemon at root.
   out({ url: DEFAULT_BASE_URL, dashboard: `${DEFAULT_BASE_URL}/` });
@@ -349,6 +362,10 @@ async function main(): Promise<void> {
   }
   if (a === "task" && b === "cancel") {
     await cmdTaskCancel(rest);
+    return;
+  }
+  if ((a === "projects" || a === "project") && b === "sync") {
+    await cmdProjectsSync(rest);
     return;
   }
   if (a === "usage") {

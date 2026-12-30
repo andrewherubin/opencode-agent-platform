@@ -9,6 +9,7 @@ import { getTimeseries } from "./metrics-service.js";
 import { createTask } from "./task-service.js";
 import type { LogService } from "./log-service.js";
 import { createBugfixTask, getDiagnostic, listDiagnostics } from "./bugfix-service.js";
+import { syncProjectGit } from "./git-worktree-service.js";
 import { type LogLevel, type LogQuery, type LogRecord } from "../core/logger.js";
 
 export interface ExtendedRouteContext {
@@ -96,6 +97,16 @@ export async function handleExtendedRoutes(
 
   if (pathname === "/api/projects" && method === "GET") {
     sendJson(res, 200, { items: listProjectsWithGit(db) });
+    return true;
+  }
+
+  if (pathname === "/api/projects/git-sync" && method === "POST") {
+    const rows = db.prepare("SELECT id, name, path FROM projects ORDER BY updated_at DESC").all() as Array<{ id: string; name: string; path: string }>;
+    const items = rows.map((project) => ({
+      project: { id: project.id, name: project.name, path: project.path },
+      result: syncProjectGit(project.path),
+    }));
+    sendJson(res, 200, { ok: true, items });
     return true;
   }
 
@@ -250,7 +261,7 @@ export async function handleExtendedRoutes(
     return true;
   }
 
-  const match = pathname.match(/^\/api\/projects\/([^/]+)(?:\/(scan|onboard))?$/);
+  const match = pathname.match(/^\/api\/projects\/([^/]+)(?:\/(scan|onboard|git-sync))?$/);
   if (match) {
     const projectID = decodeURIComponent(match[1]);
     const action = match[2];
@@ -265,6 +276,12 @@ export async function handleExtendedRoutes(
     }
     if (action === "scan" && method === "POST") {
       sendJson(res, 200, getProjectDetail(db, projectID));
+      return true;
+    }
+    if (action === "git-sync" && method === "POST") {
+      const result = syncProjectGit(project.path);
+      const detail = getProjectDetail(db, projectID);
+      sendJson(res, 200, { ok: result.errors.length === 0, result, detail });
       return true;
     }
     if (action === "onboard" && method === "POST") {
