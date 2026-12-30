@@ -333,6 +333,10 @@ export default Plugin.define({
       const daemonContext = asNumber(daemonSettings?.lmsContextLength);
       if (daemonLocalModel !== undefined) config.localModel = daemonLocalModel;
       if (daemonContext !== undefined) config.lmsContextLength = Math.round(daemonContext);
+      if (typeof daemonSettings?.allowPaid === "boolean") config.allowPaid = daemonSettings.allowPaid;
+      if (typeof daemonSettings?.localFallback === "boolean") config.localFallback = daemonSettings.localFallback;
+      const daemonOutputReserve = asNumber(daemonSettings?.outputReserve);
+      if (daemonOutputReserve !== undefined) config.outputReserve = Math.round(daemonOutputReserve);
       const daemonManualModel = daemonSettings?.manualModel;
       if (typeof daemonManualModel === "string") {
         config.manualModel = daemonManualModel.trim() || undefined;
@@ -355,14 +359,16 @@ export default Plugin.define({
       log,
     });
 
-    // Discover local model from LM Studio when not pinned.
-    const discovered = await local.discoverModel(config.localModel).catch(() => undefined);
-    if (!config.localModel.trim() && discovered?.id) {
+    // Discover local model from LM Studio only when local LLM usage is enabled.
+    const discovered = config.localFallback
+      ? await local.discoverModel(config.localModel).catch(() => undefined)
+      : undefined;
+    if (config.localFallback && !config.localModel.trim() && discovered?.id) {
       config.localModel = discovered.id;
       log(`info agent-platform discovered local model=${discovered.id} ctx=${discovered.contextLength ?? "unknown"}`);
     }
     // For routing, use the real context length when no explicit cap was set.
-    if (userContextCap === 0 && discovered?.contextLength && discovered.contextLength > 0) {
+    if (config.localFallback && userContextCap === 0 && discovered?.contextLength && discovered.contextLength > 0) {
       config.lmsContextLength = discovered.contextLength;
     }
 
@@ -377,7 +383,7 @@ export default Plugin.define({
     }
 
     // Start the local model early so OpenCode's inventory can pick it up.
-    if (config.localModel.trim()) {
+    if (config.localFallback && config.localModel.trim()) {
       void local.ensure(config.localModel).catch((error) => {
         log(`warn agent-platform local ensure failed error=${String(error)}`);
       });

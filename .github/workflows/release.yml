@@ -61,6 +61,14 @@ jobs:
             echo "exists=false" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Apply release version to package.json
+        if: steps.check.outputs.exists != 'true' || github.event_name == 'workflow_dispatch'
+        shell: bash
+        run: |
+          # Build the installer with the same version as the release tag so the
+          # installed app reports the right version and stops offering updates.
+          node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync('package.json','utf8'));p.version='${{ steps.patch-version.outputs.release_version }}';fs.writeFileSync('package.json',JSON.stringify(p,null,2)+'\n');"
+
       - name: Skip when release already exists
         if: steps.check.outputs.exists == 'true' && github.event_name != 'workflow_dispatch'
         run: echo "Release v${{ steps.patch-version.outputs.release_version }} already exists; skipping."

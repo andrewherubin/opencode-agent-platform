@@ -354,8 +354,20 @@ function fitsContext(candidate: Candidate, analysis: PromptAnalysis): boolean {
 }
 
 /**
- * Rank candidates for a prompt/request. Non-cooling candidates always beat cooling ones;
- * within each bucket free (tier 0) beats subscription (1), local and metered paid (2/3).
+ * Local models are tiny and should serve lightweight tasks (greetings, short replies), not
+ * coding/reasoning/exploration. For those tasks they are only a fallback when nothing better
+ * is available. This prevents a small local model from capturing every request just because
+ * it fits the context window.
+ */
+function localPreferredFor(analysis: PromptAnalysis): boolean {
+  return analysis.kind === "quick";
+}
+
+/**
+ * Rank candidates for a prompt/request. Non-cooling candidates always beat cooling ones.
+ * Within each bucket: local wins for quick tasks (tier 0), otherwise cloud tiers come first
+ * (free -> subscription -> paid) and local is a fallback; within a tier, higher score then
+ * lower price.
  */
 export function rankCandidates(
   candidates: readonly Candidate[],
@@ -400,6 +412,11 @@ export function rankCandidates(
     });
   }
 
+  const preferLocal = localPreferredFor(analysis);
+  // For non-quick tasks local is a fallback after free and subscription, but still ahead of
+  // metered paid models (local is free).
+  const order = (candidate: Candidate): number =>
+    preferLocal || !candidate.local ? candidate.tier : TIER_SUBSCRIPTION + 0.5;
   ranked.sort((a, b) => {
     if (a.cooled !== b.cooled) return a.cooled ? 1 : -1;
     if (a.cooled && b.cooled) {
@@ -408,7 +425,9 @@ export function rankCandidates(
       const untilB = b.cooldownUntil ?? Number.POSITIVE_INFINITY;
       if (untilA !== untilB) return untilA - untilB;
     }
-    if (a.candidate.tier !== b.candidate.tier) return a.candidate.tier - b.candidate.tier;
+    const orderA = order(a.candidate);
+    const orderB = order(b.candidate);
+    if (orderA !== orderB) return orderA - orderB;
     if (b.score !== a.score) return b.score - a.score;
     const priceA = a.candidate.inputPrice + a.candidate.outputPrice;
     const priceB = b.candidate.inputPrice + b.candidate.outputPrice;

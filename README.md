@@ -2,7 +2,7 @@
 
 Self-hosted agent platform built on top of OpenCode V2.
 
-- **Local-first routing**: local -> free -> subscription -> paid, based on the real request size
+- **Smart routing**: local for quick tasks, then free -> subscription -> local fallback -> paid for real work, based on the real request size
 - **Usage & cost tracking**: tokens, cached tokens, estimated/reported cost, per task/agent/model
 - **Limits & alerts**: OpenCode Go allowance, budgets, provider windows, desktop notifications
 - **Standalone-first**: prompting and orchestration go through the platform; OpenCode is used as an execution backend when needed
@@ -47,7 +47,8 @@ Environment variables (prefix `SMART_ROUTER_` for router settings, `AGENT_PLATFO
 | `AGENT_PLATFORM_PORT` | `4097` | Daemon listen port |
 | `AGENT_PLATFORM_DB` | `<home>/platform.db` | SQLite database path |
 | `AGENT_PLATFORM_URL` | `http://127.0.0.1:4097` | Daemon URL used by plugin/CLI |
-| `SMART_ROUTER_LOCAL_MODEL` | *(auto-detect)* | Pin a specific local model (LM Studio). When unset, quarterdeck uses any configured local model from your OpenCode inventory. |
+| `SMART_ROUTER_LOCAL_FALLBACK` | `false` | Enable local LLM usage (LM Studio/Ollama). Disabled by default so only OpenCode providers are used. |
+| `SMART_ROUTER_LOCAL_MODEL` | *(auto-detect)* | Pin a specific local model (LM Studio). Only used when local LLM usage is enabled. |
 | `SMART_ROUTER_LMS_CONTEXT` | `0` (auto) | Local model context length cap for routing/loading; `0` uses the model's reported context |
 | `SMART_ROUTER_ALLOW_PAID` | `true` | Allow paid models |
 | `SMART_ROUTER_MANUAL_MODEL` | (none) | Pin a model for all requests |
