@@ -169,6 +169,7 @@ const PORT = Number(process.env.AGENT_PLATFORM_PORT ?? 4097);
 const BASE_URL = `http://127.0.0.1:${PORT}`;
 
 let mainWindow = null;
+let tray = null;
 let daemonProc = null;
 let quitting = false;
 
@@ -485,6 +486,16 @@ ipcMain.handle("quarterdeck:select-directory", async (event) => {
 
 ipcMain.handle("quarterdeck:update-install", () => installUpdateInPlace());
 
+function resolveIcon() {
+  if (isPackaged) {
+    const packaged = path.join(process.resourcesPath, "icon.png");
+    if (fs.existsSync(packaged)) return packaged;
+  }
+  const dev = path.join(__dirname, "..", "build", "icon.png");
+  if (fs.existsSync(dev)) return dev;
+  return null;
+}
+
 function showError(msg) {
   if (!mainWindow) return;
   const logsDir = path.join(platformHome(), "logs");
@@ -501,6 +512,7 @@ function showError(msg) {
 }
 
 function createWindow() {
+  const iconPath = resolveIcon();
   mainWindow = new BrowserWindow({
     width: 1360,
     height: 900,
@@ -509,6 +521,7 @@ function createWindow() {
     title: "Quarterdeck",
     backgroundColor: "#0b1020",
     autoHideMenuBar: true,
+    ...(iconPath ? { icon: iconPath } : {}),
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
@@ -549,8 +562,9 @@ function createWindow() {
 }
 
 function createTray() {
-  const icon = nativeImage.createEmpty();
-  const tray = new Tray(icon);
+  const iconPath = resolveIcon();
+  const icon = iconPath ? nativeImage.createFromPath(iconPath) : nativeImage.createEmpty();
+  tray = new Tray(icon);
   const menu = Menu.buildFromTemplate([
     { label: "Open", click: () => { mainWindow?.show(); mainWindow?.focus(); } },
     { label: "Dashboard", click: () => shell.openExternal(BASE_URL) },

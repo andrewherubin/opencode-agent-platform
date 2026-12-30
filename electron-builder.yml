@@ -31,6 +31,8 @@ nsis:
 extraResources:
   - from: "build/node/node.exe"
     to: "node/node.exe"
+  - from: "build/icon.png"
+    to: "icon.png"
 extraMetadata:
   main: app/main.mjs
 publish: null
