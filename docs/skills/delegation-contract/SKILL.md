@@ -20,7 +20,9 @@ Include these fields in the prompt:
 
 ## Subagent rules
 - Narrow scope; touch only owned files.
-- No git writes: no commit/push/merge/rebase/stash/branch-switch.
+- **No git writes:** no commit/push/merge/rebase/stash/branch-switch, unless the parent task explicitly assigns them.
+- **Worktree isolation:** stay on the assigned task branch/worktree; do not switch to main/master or other worktrees unless the task requires it.
+- **PR creation:** if the task involves code changes and the parent/user requests a PR, report the branch name and be prepared to run `gh pr create --title "<title>" --body "..."` or write the PR body to a file; include the PR URL in your final report.
 - Do not revert or overwrite unrelated user changes; escalate if blocked by them.
 - Keep changes consistent with surrounding code.
 
