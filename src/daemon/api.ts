@@ -698,6 +698,34 @@ export async function handleRequest(
       return;
     }
 
+    const taskFollowupMatch = pathname.match(/^\/api\/tasks\/([^/]+)\/followup$/);
+    if (taskFollowupMatch && method === "POST") {
+      const body = await readJsonBody<{ prompt?: unknown }>(req);
+      const prompt = requireString(body.prompt, "prompt");
+      const original = getTask(db, taskFollowupMatch[1]);
+      if (!original) {
+        sendError(res, 404, "not_found", "Task not found");
+        return;
+      }
+      let projectPath: string | undefined;
+      if (original.project_id) {
+        const row = db
+          .prepare("SELECT path FROM projects WHERE id = ?")
+          .get(original.project_id) as { path: string } | undefined;
+        projectPath = row?.path;
+      }
+      const task = createTask(db, {
+        projectPath,
+        goal: prompt,
+        title: prompt.slice(0, 80),
+        agent: original.agent ?? undefined,
+        parentTaskID: original.id,
+        policy: { sessionID: original.id, followup: true },
+      });
+      sendJson(res, 201, { task });
+      return;
+    }
+
     if (pathname.startsWith("/api/")) {
       if (method !== "GET" && method !== "POST") {
         methodNotAllowed(res);
