@@ -11,7 +11,7 @@ import {
   TIER_PAID,
   TIER_SUBSCRIPTION,
 } from "../../../src/core/ranking.js";
-import { emptyState, type Candidate, type RouterState } from "../../../src/core/types.js";
+import { emptyState, type Candidate, type RawModel, type RawProvider, type RouterState } from "../../../src/core/types.js";
 import { sampleInventory } from "../../helpers/models.js";
 
 const { models, providers } = sampleInventory();
@@ -198,9 +198,54 @@ describe("rankCandidates", () => {
     });
     expect(list[0]?.candidate.free).toBe(true);
     expect(list[0]?.candidate.id).toMatch(/deepseek|glm/);
-    // The strongest free coding models still lead, but a capable subscription model
-    // may outrank the weaker free models (see the interleave test below).
-    expect(list.slice(0, 3).every((entry) => entry.candidate.free)).toBe(true);
+    // The strongest free coding models lead, but a capable subscription model now
+    // outranks the weaker free models, so a subscriber's capacity is used rather than
+    // the shared, rate-limited free bucket (see the interleave test below).
+    expect(list.slice(0, 10).some((entry) => entry.candidate.tier === TIER_SUBSCRIPTION)).toBe(true);
+  });
+
+  it("does not let a free opencode model outrank a more capable subscription model", () => {
+    // Regression for "Free usage limit reached": the free `opencode` tier is a shared,
+    // rate-limited bucket, so a subscriber's `opencode-go` model must not be pushed aside
+    // by a free model (the old +5 free bonus did exactly that, steering subscribers onto
+    // the free tier until its daily quota was exhausted).
+    const inventory: { providers: RawProvider[]; models: RawModel[] } = {
+      providers: [
+        { id: "opencode", name: "OpenCode", activation: "enabled", settings: {} },
+        { id: "opencode-go", name: "OpenCode Go", activation: "enabled", settings: {} },
+      ],
+      models: [
+        {
+          id: "nemotron-3.5-super-vl-free",
+          providerID: "opencode",
+          name: "Nemotron 3.5 Super VL Free",
+          cost: [{ input: 0, output: 0, cache: { read: 0, write: 0 } }],
+          limit: { context: 1_048_576, output: 32_000 },
+          capabilities: { tools: true, input: ["text"], output: ["text"] },
+          status: "active",
+          enabled: true,
+        },
+        {
+          id: "deepseek-v4-pro",
+          providerID: "opencode-go",
+          name: "DeepSeek V4 Pro",
+          cost: [{ input: 0.5, output: 2, cache: { read: 0, write: 0 } }],
+          limit: { context: 1_000_000, output: 32_000 },
+          capabilities: { tools: true, input: ["text"], output: ["text"] },
+          status: "active",
+          enabled: true,
+        },
+      ],
+    };
+    const list = rankCandidates(
+      normalizeModels(inventory.models, inventory.providers),
+      analyzePrompt("Fix the TypeScript build error in src/app.ts"),
+      emptyState(),
+      { now: NOW, allowPaid: false },
+    );
+    expect(list[0]?.candidate.key).toBe("opencode-go/deepseek-v4-pro");
+    expect(list[0]?.candidate.tierLabel).toBe("subscription:opencode-go");
+    expect(list[1]?.candidate.key).toBe("opencode/nemotron-3.5-super-vl-free");
   });
 
   it("lets a capable subscription model outrank weaker free models for demanding tasks", () => {

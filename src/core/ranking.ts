@@ -330,12 +330,6 @@ export function scoreModel(candidate: Candidate, analysis: PromptAnalysis): numb
   }
 }
 
-function providerBonus(candidate: Candidate): number {
-  if (candidate.tierLabel === "free:opencode") return 5;
-  if (candidate.tierLabel === "free:opencode-go") return 3;
-  return 0;
-}
-
 function costPenalty(candidate: Candidate): number {
   const label = candidate.tierLabel;
   if (label.startsWith("free") || label === "local") return 0;
@@ -399,7 +393,7 @@ export function rankCandidates(
     const active = activeCooldown(state, candidate, now);
     const cooled = Boolean(active);
     if (onlyNotCooling && cooled) continue;
-    const quality = scoreModel(candidate, analysis) + providerBonus(candidate);
+    const quality = scoreModel(candidate, analysis);
     const penalty = costPenalty(candidate);
     ranked.push({
       candidate,
@@ -414,10 +408,12 @@ export function rankCandidates(
 
   const preferLocal = localPreferredFor(analysis);
   // For non-quick tasks local is a fallback after cloud tiers, but still ahead of metered paid
-  // models (local is free). Free and subscription candidates rank side by side on merit for real
-  // work: routing purely by tier hands demanding tasks to whatever free model is listed first,
-  // which can be a weak model that cannot handle the task. A capable subscription model should
-  // beat a weak free one, while a strong free model still beats a weak subscription one.
+  // models (local is free). Free and subscription candidates rank side by side on capability for
+  // real work: a capable subscription model beats a weak free one, while a strong free model
+  // still beats a weak subscription one. Crucially, a free model must not be bumped ahead of a
+  // subscription model simply for being free: a subscriber's dedicated `opencode-go` capacity is
+  // preferable to the shared, rate-limited free bucket (whose daily "Free usage limit reached"
+  // refusal otherwise strands sessions even though a subscription is available).
   const order = (candidate: Candidate): number => {
     if (preferLocal) return candidate.tier;
     if (candidate.local) return TIER_SUBSCRIPTION + 0.5;

@@ -15,7 +15,7 @@ Load when changing `src/core/*`, `src/plugin/router.ts`, or daemon router state 
 
 ## Ranking rules (ranking.ts)
 - Sort order: non-cooled before cooled (cooled by earliest recovery) -> task-aware tier order -> higher `score` -> lower price -> key. Quick tasks put local first; for other task kinds free and subscription rank side by side on `score` (a capable subscription model can beat a weak free one), with local as a fallback and paid last.
-- `scoreModel` = family base (`FAMILY_BASES`) + task-kind bonuses + context/session bonuses; `costPenalty` is log-scaled (paid x4, subscription x2); `providerBonus` favors `opencode` free tiers.
+- `scoreModel` = family base (`FAMILY_BASES`) + task-kind bonuses + context/session bonuses; `costPenalty` is log-scaled (paid x4, subscription x2). Free and subscription candidates rank side by side on `score` (capability minus cost) so a subscriber's `opencode-go` model is not pushed aside by the shared, rate-limited free bucket.
 - Modality and context-fit filters soften when nothing matches: modality filtering applies only if some candidate supports the required modalities, and context fit falls back to all non-local candidates. Callers must still handle "no feasible candidate".
 - `candidateCooldownKeys` checks model and provider keys plus shared `openrouter:free` / `opencode:free` buckets.
 
