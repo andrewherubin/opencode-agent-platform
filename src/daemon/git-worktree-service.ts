@@ -348,7 +348,14 @@ export function createTaskWorktree(
   const worktreeRoot = path.join(projectPath, ".quarterdeck", "worktrees");
   fs.mkdirSync(worktreeRoot, { recursive: true });
 
-  const safeTitle = (title ?? taskID).slice(0, 48).replace(/[^a-zA-Z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
+  const safeTitle = (title ?? taskID)
+    .slice(0, 48)
+    .replace(/[^a-zA-Z0-9._-]+/g, "-")
+    .replace(/\.{2,}/g, "-")
+    .replace(/@+\{/g, "-")
+    .replace(/\.lock(?=$|[.-])/gi, "-")
+    .replace(/-+/g, "-")
+    .replace(/^[./-]+|[./-]+$/g, "");
   const branch = `task/${taskID.slice(0, 8)}${safeTitle ? `-${safeTitle}` : ""}`;
   const worktreePath = path.join(worktreeRoot, taskID);
 
