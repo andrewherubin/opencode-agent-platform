@@ -10,6 +10,7 @@ Use when verifying changes or adding tests in this Quarterdeck repository. In ot
 ## Commands
 - `npm run typecheck` - TypeScript type check (`tsc --noEmit`).
 - `npm run test:unit` - unit tests only (vitest).
+- `npm run test:coverage` - unit tests with v8 coverage report (`coverage/`).
 - `npm run test:integration` - builds then runs integration tests (requires `opencode` CLI).
 - `npm test` - build + all tests.
 - `npm run build` - bundle via `scripts/build.mjs` (needed before integration/daemon/cli runs).

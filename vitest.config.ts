@@ -5,5 +5,11 @@ export default defineConfig({
     include: ["tests/**/*.test.ts"],
     environment: "node",
     globals: false,
+    coverage: {
+      provider: "v8",
+      reporter: ["text", "text-summary", "lcov", "json-summary"],
+      include: ["src/**/*.ts"],
+      all: true,
+    },
   },
 });
