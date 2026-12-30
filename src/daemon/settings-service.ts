@@ -28,7 +28,7 @@ export function defaultSettings(): PlatformSettings {
     localModel: process.env.SMART_ROUTER_LOCAL_MODEL || "",
     lmsContextLength: Number.isFinite(contextRaw) && contextRaw >= 0 ? Math.round(contextRaw) : 0,
     outputReserve: Number(process.env.SMART_ROUTER_OUTPUT_RESERVE ?? 4096) || 4096,
-    localFallback: process.env.SMART_ROUTER_LOCAL_FALLBACK !== "0",
+    localFallback: ["1", "true", "yes", "on"].includes((process.env.SMART_ROUTER_LOCAL_FALLBACK ?? "").trim().toLowerCase()),
     manualModel: process.env.SMART_ROUTER_MANUAL_MODEL || "",
     retentionDays: 90,
     warnThreshold: 0.8,

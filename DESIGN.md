@@ -20,8 +20,11 @@ This revision folds in the review answers:
 
 ## 1. Core Principles
 
-1. **Local-first, cost-aware.** Local is tier 0 and wins whenever it can actually serve the
-   request. Then free, subscription, paid. Paid models are allowed by default (can be disabled).
+1. **Task-aware, cost-aware.** Local LLM usage is opt-in and off by default, so only OpenCode
+   providers are used until local LLM is enabled in settings. When enabled, local is tier 0 and
+   wins for quick/lightweight tasks whenever it can actually serve the request. Real work
+   (coding, reasoning, exploration, writing) prefers cloud free -> subscription models, with
+   local as a fallback before metered paid. Paid models are allowed by default (can be disabled).
 2. **Never compromise.** The router only picks models that satisfy every hard constraint: context
    window (including output reserve), required modalities, tools, policy, and health. If nothing
    qualifies, it rejects the request with a clear explanation instead of silently degrading.
@@ -131,7 +134,10 @@ Tier 3  PAID           metered pay-as-you-go models (allowed by default; opt-out
 
 Tier order only applies to **feasible** candidates. A model that cannot hold the request, lacks a
 required modality, lacks tools, is cooling, is quarantined by an open issue, is blocked by policy
-or budget, or (for local) cannot get the lease is not feasible and never wins.
+or budget, or (for local) cannot get the lease is not feasible and never wins. For non-quick task
+kinds, tier 0 local only acts as a fallback after free and subscription candidates (and before
+paid), so a small local model does not capture every request merely because it fits the context
+window.
 
 Within a tier: non-cooling before cooling; then task-specific quality score; then price.
 Free models are still preferred over paid within the target tier and across tiers as above.
@@ -193,7 +199,7 @@ Per request, the plugin:
 
 ```
 local:
-  enabled: true
+  enabled: false                # opt-in via settings/UI toggle
   providerID: lmstudio          # or ollama / other local provider
   model: nvidia/nemotron-3-nano-4b   # configurable; Q4_K_M (4-bit), ~2.8 GB weights, ~3.9 GB at 8K context
   baseURL: http://127.0.0.1:1234/v1
@@ -671,7 +677,7 @@ agent handoff and orchestration.
 |---------|---------|
 | Tier order | local -> free -> subscription -> paid |
 | `allowPaid` | `true` (opt-out per project/task/global) |
-| Local model | `nvidia/nemotron-3-nano-4b` via LM Studio (Q4_K_M), context 8192, tier 0, 1 slot |
+| Local model | Disabled by default (opt-in toggle); when enabled, LM Studio model via config, tier 0, 1 slot |
 | Local busy policy | `offload` (no waiting) |
 | Local-only | off; per-project/task opt-in |
 | Output reserve | 1024 local / 4096 cloud (bounded by model output limit) |

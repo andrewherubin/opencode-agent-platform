@@ -161,20 +161,26 @@ describe("normalizeModels", () => {
 });
 
 describe("rankCandidates", () => {
-  it("always prefers local models when they fit the task", () => {
+  it("prefers local models for quick tasks and cloud models for complex tasks", () => {
     for (const prompt of [
       "Fix the TypeScript build error in src/app.ts",
       "Prove the theorem by induction step by step",
       "Write a friendly email to the team",
-      "hi",
       "Explore the repository and list the modules",
     ]) {
       const analysis = analyzePrompt(prompt); // no image file, so local text-only model is eligible
       const list = rankCandidates(candidates(), analysis, emptyState(), { now: NOW, allowPaid: true });
-      // Local (tier 0) sorts before free (tier 1), subscription (tier 2), paid (tier 3).
-      expect(list[0]?.candidate.tier).toBe(TIER_LOCAL);
-      expect(list[0]?.candidate.local).toBe(true);
+      // Small local models are a fallback (after free/subscription, before paid) for real work.
+      expect(list[0]?.candidate.local).toBe(false);
+      const localIndex = list.findIndex((entry) => entry.candidate.local);
+      const paidIndex = list.findIndex((entry) => entry.candidate.tierLabel === "paid");
+      expect(localIndex).toBeGreaterThanOrEqual(0);
+      expect(paidIndex).toBeGreaterThan(localIndex);
     }
+
+    const quick = rankCandidates(candidates(), analyzePrompt("hi"), emptyState(), { now: NOW, allowPaid: true });
+    expect(quick[0]?.candidate.tier).toBe(TIER_LOCAL);
+    expect(quick[0]?.candidate.local).toBe(true);
 
     // With an image attachment, the text-only local model is filtered out by modality,
     // so free models take the top spot.
@@ -262,14 +268,16 @@ describe("rankCandidates", () => {
 
   it("reactivates models once their cooldown expires", () => {
     const state = cooling(emptyState(), "model:opencode/deepseek-v4.1-flash-free", NOW - 1);
-    // Local qwen3-1.7b (tier 0) is not cooled, so it sorts before deepseek (tier 1).
+    // Coding prefers free cloud models over the small local model.
     const top = ranked("Fix the TypeScript build error in src/app.ts", state)[0];
-    expect(top?.candidate.local).toBe(true);
+    expect(top?.candidate.free).toBe(true);
+    expect(top?.candidate.local).toBe(false);
     expect(top?.cooled).toBe(false);
 
     const active = cooling(emptyState(), "model:opencode/deepseek-v4.1-flash-free", NOW + 1_000);
     const next = ranked("Fix the TypeScript build error in src/app.ts", active)[0];
     expect(next?.candidate.key).not.toBe("opencode/deepseek-v4.1-flash-free");
+    expect(next?.candidate.local).toBe(false);
     expect(next?.cooled).toBe(false);
   });
 

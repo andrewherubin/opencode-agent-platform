@@ -615,6 +615,18 @@ describe("SmartRouter subagent routing", () => {
 });
 
 describe("SmartRouter local fallback", () => {
+  it("does not route coding tasks to local while free models are healthy", async () => {
+    const { host, router } = setup({ allowPaid: true, excludeProviders: [], localFallback: true });
+    host.addSession("s1", { providerID: "mockfree", id: "gamma" }, { agent: "build" });
+    await sendPrompt(router, host, "s1", "m1", "Fix the TypeScript build error in src/app.ts");
+    expect(host.localCalls).toHaveLength(0);
+    expect(host.switches.at(-1)).toMatchObject({ providerID: "mockfree", id: "alpha" });
+
+    await sendPrompt(router, host, "s1", "m2", "hi");
+    expect(host.localCalls).toEqual(["lmstudio/qwen/qwen3-1.7b"]);
+    expect(host.switches.at(-1)).toMatchObject({ providerID: "lmstudio", id: "qwen/qwen3-1.7b" });
+  });
+
   const allFreeAndSubCooling = () =>
     cooldownState({
       "model:mockfree/alpha": { until: NOW + 600_000 },
@@ -627,7 +639,7 @@ describe("SmartRouter local fallback", () => {
     });
 
   it("uses the local model after free and subscription options are cooling", async () => {
-    const { host, router } = setup({ excludeProviders: [] });
+    const { host, router } = setup({ excludeProviders: [], localFallback: true });
     host.storage.set(STORAGE_KEY, allFreeAndSubCooling());
     host.addSession("s1", { providerID: "mockfree", id: "alpha" }, { agent: "build" });
     await router.init();
@@ -639,7 +651,7 @@ describe("SmartRouter local fallback", () => {
   });
 
   it("falls back to paid only when allowed and the local model is unavailable", async () => {
-    const { host, router } = setup({ allowPaid: true, excludeProviders: [] });
+    const { host, router } = setup({ allowPaid: true, excludeProviders: [], localFallback: true });
     host.storage.set(STORAGE_KEY, allFreeAndSubCooling());
     host.localResult = false;
     host.addSession("s1", { providerID: "mockfree", id: "alpha" }, { agent: "build" });
@@ -653,7 +665,7 @@ describe("SmartRouter local fallback", () => {
   });
 
   it("never uses paid models when local fails and paid is not allowed", async () => {
-    const { host, router } = setup({ allowPaid: false, excludeProviders: [] });
+    const { host, router } = setup({ allowPaid: false, excludeProviders: [], localFallback: true });
     host.storage.set(STORAGE_KEY, allFreeAndSubCooling());
     host.localResult = false;
     host.addSession("s1", { providerID: "mockfree", id: "alpha" }, { agent: "build" });
@@ -669,7 +681,7 @@ describe("SmartRouter local fallback", () => {
   });
 
   it("never sends a prompt larger than the local context window to the local model", async () => {
-    const { host, router } = setup({ allowPaid: true, excludeProviders: [] });
+    const { host, router } = setup({ allowPaid: true, excludeProviders: [], localFallback: true });
     host.storage.set(STORAGE_KEY, allFreeAndSubCooling());
     host.addSession("s1", { providerID: "mockfree", id: "alpha" }, { agent: "build" });
     await router.init();
@@ -689,7 +701,7 @@ describe("SmartRouter local fallback", () => {
     expect(disabled.host.localCalls).toHaveLength(0);
     expect(disabled.host.switches.at(-1)).toMatchObject({ providerID: "openrouter", id: "anthropic/claude-sonnet-4.5" });
 
-    const pinned = setup({ localModel: "some/other-model", allowPaid: true, excludeProviders: [] });
+    const pinned = setup({ localModel: "some/other-model", allowPaid: true, excludeProviders: [], localFallback: true });
     pinned.host.storage.set(STORAGE_KEY, allFreeAndSubCooling());
     pinned.host.addSession("s1", { providerID: "mockfree", id: "alpha" }, { agent: "build" });
     await pinned.router.init();
@@ -699,7 +711,7 @@ describe("SmartRouter local fallback", () => {
   });
 
   it("auto-detects a configured local model when localModel is not pinned", async () => {
-    const auto = setup({ localModel: "", allowPaid: true, excludeProviders: [] });
+    const auto = setup({ localModel: "", allowPaid: true, excludeProviders: [], localFallback: true });
     auto.host.storage.set(STORAGE_KEY, allFreeAndSubCooling());
     auto.host.addSession("s1", { providerID: "mockfree", id: "alpha" }, { agent: "build" });
     await auto.router.init();
@@ -709,8 +721,25 @@ describe("SmartRouter local fallback", () => {
     expect(auto.host.hasLog(/action=switch .*model=lmstudio\/qwen\/qwen3-1\.7b tier=local/)).toBe(true);
   });
 
-  it("auto-detects local model by default when config omits localModel", async () => {
+  it("disables local models by default when config omits localFallback", async () => {
     const cfg = resolveConfig({ storageKey: STORAGE_KEY, refreshMs: 0, excludeProviders: [], allowPaid: true }, {});
+    expect(cfg.localModel).toBe("");
+    expect(cfg.localFallback).toBe(false);
+    const host = new FakeHost();
+    const router = new SmartRouter(cfg, host);
+    host.storage.set(STORAGE_KEY, allFreeAndSubCooling());
+    host.addSession("s1", { providerID: "mockfree", id: "alpha" }, { agent: "build" });
+    await router.init();
+    await sendPrompt(router, host, "s1", "m1", "hi");
+    expect(host.localCalls).toHaveLength(0);
+    expect(host.switches.at(-1)?.providerID).not.toBe("lmstudio");
+  });
+
+  it("auto-detects local model when localFallback is enabled and localModel is empty", async () => {
+    const cfg = resolveConfig(
+      { storageKey: STORAGE_KEY, refreshMs: 0, excludeProviders: [], allowPaid: true, localFallback: true },
+      {},
+    );
     expect(cfg.localModel).toBe("");
     const host = new FakeHost();
     const router = new SmartRouter(cfg, host);
@@ -722,7 +751,7 @@ describe("SmartRouter local fallback", () => {
   });
 
   it("retries the next candidate when the local model cannot be started", async () => {
-    const { host, router } = setup({ allowPaid: true, excludeProviders: [] });
+    const { host, router } = setup({ allowPaid: true, excludeProviders: [], localFallback: true });
     // The local model is the first pick, fails to start, and the router moves on to a paid model.
     const state = cooldownState({
       "model:mockfree/alpha": { until: NOW + 600_000 },

@@ -98,7 +98,8 @@ export function resolveConfig(
     dryRun: boolValue(firstDefined(opt("dryRun"), envRaw("SMART_ROUTER_DRY_RUN")), false),
     allowPaid: boolValue(firstDefined(opt("allowPaid"), envRaw("SMART_ROUTER_ALLOW_PAID")), true),
     localBeforePaid: boolValue(firstDefined(opt("localBeforePaid"), envRaw("SMART_ROUTER_LOCAL_BEFORE_PAID")), true),
-    localFallback: boolValue(firstDefined(opt("localFallback"), envRaw("SMART_ROUTER_LOCAL_FALLBACK")), true),
+    // Local LLM usage is opt-in. When disabled, only non-local providers are considered.
+    localFallback: boolValue(firstDefined(opt("localFallback"), envRaw("SMART_ROUTER_LOCAL_FALLBACK")), false),
     localModel,
     lmsBin: stringValue(firstDefined(opt("lmsBin"), envRaw("SMART_ROUTER_LMS_BIN")), ""),
     lmsContextLength: Math.round(numberValue(firstDefined(opt("lmsContextLength"), envRaw("SMART_ROUTER_LMS_CONTEXT")), 0, 0, 131_072)),
