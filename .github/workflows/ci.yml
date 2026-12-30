@@ -39,6 +39,9 @@ jobs:
       - name: Unit test coverage
         run: npm run test:coverage
 
+      - name: UI tests
+        run: npm --prefix ui run test
+
       - name: Build
         run: npm run build
 

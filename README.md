@@ -14,6 +14,9 @@ Self-hosted agent platform built on top of OpenCode V2.
   [docs/BUGFIX-WORKFLOW.md](docs/BUGFIX-WORKFLOW.md).
 - **In-place updates**: the desktop app's Settings page downloads a new release and launches the NSIS
   installer silently (`/S --updated --force-run`), then restarts itself. No manual installer run needed.
+- **Starts on login (Windows)**: the desktop app registers itself to launch at login and restarts the
+  local daemon automatically if it exits unexpectedly, so the platform comes back after a reboot
+  without a manual reinstall.
 
 ## Status
 
