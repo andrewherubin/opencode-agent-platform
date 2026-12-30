@@ -9,6 +9,8 @@ Base: `http://127.0.0.1:4097`
   - `GitInfo = { available, branch?, remote?, dirty?, changedFiles?, lastCommit?: { hash, message, date? }, status?: string }`
   - `ContextInfo = { agentsMd: boolean, skillsDir: boolean, skills: number, configFiles: string[], hasPackageJson: boolean, hasTests: boolean }`
 - `POST /api/projects/:id/scan` → same shape as detail (fresh scan)
+- `POST /api/projects/:id/git-sync` -> `{ ok, result: GitHygieneResult, detail }` (safe hygiene: `git fetch --prune --tags`, ff-only local default branch when clean/on-default/not-diverged, delete merged local branches; never force-reset)
+- `POST /api/projects/git-sync` -> `{ ok, items: Array<{ project, result: GitHygieneResult }> }` (sync all registered projects)
 - `POST /api/projects/:id/onboard` `{ mode?: "agent" | "local" }` → `{ task }`
   - mode "agent" (default): creates a task run by the orchestrator agent with a structured onboarding prompt
   - mode "local": ports minimal context files (AGENTS.md + skills) immediately, returns `{ task: null, applied: string[] }`

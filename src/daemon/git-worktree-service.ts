@@ -11,6 +11,27 @@ export interface WorktreeInfo {
   error?: string;
 }
 
+export interface GitHygieneResult {
+  isGit: boolean;
+  projectPath: string;
+  defaultBranch?: string;
+  currentBranch?: string;
+  dirty?: boolean;
+  changedFiles?: number;
+  hasOrigin?: boolean;
+  remoteDefaultRef?: string;
+  behind?: number;
+  ahead?: number;
+  fetched?: boolean;
+  prunedRemotes?: boolean;
+  fastForwarded?: boolean;
+  fastForwardSkipped?: string;
+  mergedLocalBranchesDeleted: string[];
+  mergedLocalBranchDeleteSkipped: Array<{ branch: string; reason: string }>;
+  warnings: string[];
+  errors: string[];
+}
+
 function git(cwd: string, args: string[]): { ok: boolean; output: string } {
   try {
     const output = execFileSync("git", args, {
@@ -46,10 +67,40 @@ export function getDefaultBranch(projectPath: string): string {
   return current.ok && current.output ? current.output : "main";
 }
 
+function hasOrigin(projectPath: string): boolean {
+  const remotes = git(projectPath, ["remote"]);
+  if (!remotes.ok) return false;
+  return remotes.output.split(/\r?\n/).map((s) => s.trim()).includes("origin");
+}
+
+function currentBranch(projectPath: string): string | undefined {
+  const current = git(projectPath, ["rev-parse", "--abbrev-ref", "HEAD"]);
+  if (!current.ok || !current.output) return undefined;
+  return current.output;
+}
+
+function dirtyState(projectPath: string): { dirty: boolean; changedFiles: number } {
+  const status = git(projectPath, ["status", "--porcelain"]);
+  if (!status.ok || !status.output) return { dirty: false, changedFiles: 0 };
+  const lines = status.output.split(/\r?\n/).filter(Boolean);
+  return { dirty: lines.length > 0, changedFiles: lines.length };
+}
+
+function checkedOutBranches(projectPath: string): Set<string> {
+  const result = git(projectPath, ["worktree", "list", "--porcelain"]);
+  const out = new Set<string>();
+  if (!result.ok || !result.output) return out;
+  for (const block of result.output.split(/\n\n+/)) {
+    const br = block.match(/^branch\s+refs\/heads\/(.+)$/m)?.[1]?.trim();
+    if (br) out.add(br);
+  }
+  return out;
+}
+
 function resolveBaseRef(projectPath: string, defaultBranch: string): string {
   // Best-effort fetch to get an up-to-date remote ref. This does not touch the
   // main worktree's checked-out branch or working tree (safe even when dirty).
-  git(projectPath, ["fetch", "origin", defaultBranch]);
+  git(projectPath, ["fetch", "--prune", "origin", defaultBranch]);
 
   const originRef = `origin/${defaultBranch}`;
   if (git(projectPath, ["rev-parse", "--verify", originRef]).ok) return originRef;
@@ -69,6 +120,161 @@ export function prepareMainBranch(projectPath: string): { ok: boolean; reason?: 
     return { ok: false, reason: inside.output || "not_a_git_worktree" };
   }
   return { ok: true };
+}
+
+function computeAheadBehind(projectPath: string, defaultBranch: string, remoteDefaultRef: string): { behind?: number; ahead?: number } {
+  const hasLocal = git(projectPath, ["rev-parse", "--verify", defaultBranch]).ok;
+  const hasRemote = git(projectPath, ["rev-parse", "--verify", remoteDefaultRef]).ok;
+  if (!hasLocal || !hasRemote) return {};
+  const counts = git(projectPath, ["rev-list", "--left-right", "--count", `${defaultBranch}...${remoteDefaultRef}`]);
+  if (!counts.ok) return {};
+  const [aheadRaw, behindRaw] = counts.output.split(/\s+/);
+  const ahead = Number(aheadRaw);
+  const behind = Number(behindRaw);
+  return {
+    ahead: Number.isFinite(ahead) ? ahead : undefined,
+    behind: Number.isFinite(behind) ? behind : undefined,
+  };
+}
+
+function listMergedLocalBranches(projectPath: string, defaultBranch: string): string[] {
+  // Consider branches merged into either the remote default (canonical) or the
+  // local default. This catches both "already merged upstream" and "merged
+  // locally but main not pushed/ff'd yet" cases without deleting unmerged work.
+  const bases = [`origin/${defaultBranch}`, defaultBranch].filter((ref) =>
+    git(projectPath, ["rev-parse", "--verify", ref]).ok,
+  );
+  const out = new Set<string>();
+  for (const base of bases) {
+    const merged = git(projectPath, ["branch", "--format=%(refname:short)", "--merged", base]);
+    if (!merged.ok || !merged.output) continue;
+    for (const line of merged.output.split(/\r?\n/)) {
+      const name = line.trim();
+      if (name) out.add(name);
+    }
+  }
+  return Array.from(out);
+}
+
+export function inspectGitHygiene(projectPath: string): GitHygieneResult {
+  const result: GitHygieneResult = {
+    isGit: isGitRepo(projectPath),
+    projectPath,
+    mergedLocalBranchesDeleted: [],
+    mergedLocalBranchDeleteSkipped: [],
+    warnings: [],
+    errors: [],
+  };
+  if (!result.isGit) return result;
+
+  result.defaultBranch = getDefaultBranch(projectPath);
+  result.currentBranch = currentBranch(projectPath);
+  const dirty = dirtyState(projectPath);
+  result.dirty = dirty.dirty;
+  result.changedFiles = dirty.changedFiles;
+  result.hasOrigin = hasOrigin(projectPath);
+  result.remoteDefaultRef = result.hasOrigin ? `origin/${result.defaultBranch}` : undefined;
+  if (result.remoteDefaultRef) {
+    Object.assign(result, computeAheadBehind(projectPath, result.defaultBranch, result.remoteDefaultRef));
+  }
+
+  // Candidate merged local branches (reported only; actual deletion happens in sync).
+  const merged = listMergedLocalBranches(projectPath, result.defaultBranch);
+  const checkedOut = checkedOutBranches(projectPath);
+  for (const branch of merged) {
+    if (branch === result.defaultBranch) continue;
+    if (branch === "main" || branch === "master") continue;
+    if (checkedOut.has(branch)) continue;
+    // Report as deletable candidate by stashing in warnings? No - keep inspect simple.
+    // The sync action will compute/delete; inspect exposes counts via mergedLocalBranchesDeleted only after sync.
+    void branch;
+  }
+  return result;
+}
+
+export function syncProjectGit(projectPath: string): GitHygieneResult {
+  const result = inspectGitHygiene(projectPath);
+  if (!result.isGit) return result;
+
+  const defaultBranch = result.defaultBranch ?? getDefaultBranch(projectPath);
+  result.defaultBranch = defaultBranch;
+  const branch = result.currentBranch ?? currentBranch(projectPath);
+  result.currentBranch = branch;
+  const origin = hasOrigin(projectPath);
+  result.hasOrigin = origin;
+
+  if (origin) {
+    const fetch = git(projectPath, ["fetch", "--prune", "--tags", "origin"]);
+    result.fetched = fetch.ok;
+    result.prunedRemotes = fetch.ok;
+    if (!fetch.ok) {
+      result.errors.push(`fetch failed: ${fetch.output || "unknown error"}`);
+    }
+  } else {
+    result.warnings.push("No origin remote; skipped fetch/prune.");
+  }
+
+  // Refresh state after fetch.
+  const postDirty = dirtyState(projectPath);
+  result.dirty = postDirty.dirty;
+  result.changedFiles = postDirty.changedFiles;
+  result.remoteDefaultRef = origin ? `origin/${defaultBranch}` : undefined;
+  if (result.remoteDefaultRef) {
+    Object.assign(result, computeAheadBehind(projectPath, defaultBranch, result.remoteDefaultRef));
+  }
+
+  // Fast-forward local default branch only when safe.
+  const remoteRef = `origin/${defaultBranch}`;
+  const hasRemoteDefault = origin && git(projectPath, ["rev-parse", "--verify", remoteRef]).ok;
+  if (!hasRemoteDefault) {
+    result.fastForwardSkipped = origin ? `Remote default ref ${remoteRef} not found.` : "No origin remote.";
+  } else if (branch !== defaultBranch) {
+    result.fastForwardSkipped = `Current branch is '${branch ?? "(unknown)"}', not '${defaultBranch}'; skipped fast-forward.`;
+  } else if (result.dirty) {
+    result.fastForwardSkipped = "Working tree is dirty; skipped fast-forward.";
+  } else if ((result.ahead ?? 0) > 0 && (result.behind ?? 0) > 0) {
+    result.fastForwardSkipped = "Local default branch has diverged from origin; skipped fast-forward.";
+  } else if ((result.ahead ?? 0) > 0) {
+    result.fastForwardSkipped = "Local default branch is ahead of origin; skipped fast-forward.";
+  } else if ((result.behind ?? 0) === 0) {
+    result.fastForwardSkipped = "Already up to date.";
+    result.fastForwarded = false;
+  } else {
+    const pull = git(projectPath, ["merge", "--ff-only", remoteRef]);
+    if (pull.ok) {
+      result.fastForwarded = true;
+      const after = computeAheadBehind(projectPath, defaultBranch, remoteRef);
+      result.ahead = after.ahead;
+      result.behind = after.behind;
+    } else {
+      result.fastForwarded = false;
+      result.fastForwardSkipped = `Fast-forward failed: ${pull.output || "unknown error"}`;
+      result.errors.push(`ff-only merge failed: ${pull.output || "unknown error"}`);
+    }
+  }
+
+  // Delete merged local branches (safe). Never delete default/current/checked-out.
+  const checkedOut = checkedOutBranches(projectPath);
+  const merged = listMergedLocalBranches(projectPath, defaultBranch);
+  for (const candidate of merged) {
+    if (candidate === defaultBranch || candidate === "main" || candidate === "master") continue;
+    if (candidate === branch) {
+      result.mergedLocalBranchDeleteSkipped.push({ branch: candidate, reason: "current branch" });
+      continue;
+    }
+    if (checkedOut.has(candidate)) {
+      result.mergedLocalBranchDeleteSkipped.push({ branch: candidate, reason: "checked out in a worktree" });
+      continue;
+    }
+    const del = git(projectPath, ["branch", "-d", candidate]);
+    if (del.ok) {
+      result.mergedLocalBranchesDeleted.push(candidate);
+    } else {
+      result.mergedLocalBranchDeleteSkipped.push({ branch: candidate, reason: del.output || "delete failed" });
+    }
+  }
+
+  return result;
 }
 
 export function createTaskWorktree(

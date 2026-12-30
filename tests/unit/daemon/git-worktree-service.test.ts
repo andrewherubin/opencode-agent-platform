@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { createTaskWorktree } from "../../../src/daemon/git-worktree-service.js";
+import { createTaskWorktree, syncProjectGit } from "../../../src/daemon/git-worktree-service.js";
 
 function git(cwd: string, args: string[]): string {
   return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -18,6 +18,33 @@ function makeRepo(): string {
   git(dir, ["add", "README.md"]);
   git(dir, ["commit", "-m", "init"]);
   return dir;
+}
+
+function makeRepoWithOrigin(): { origin: string; repo: string; other: string } {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "qd-git-"));
+  const origin = path.join(root, "origin.git");
+  git(root, ["init", "--bare", "-b", "main", origin]);
+
+  const seed = path.join(root, "seed");
+  git(root, ["clone", origin, seed]);
+  git(seed, ["config", "user.email", "test@example.com"]);
+  git(seed, ["config", "user.name", "Test"]);
+  fs.writeFileSync(path.join(seed, "README.md"), "hello\n", "utf8");
+  git(seed, ["add", "README.md"]);
+  git(seed, ["commit", "-m", "init"]);
+  git(seed, ["push", "-u", "origin", "main"]);
+
+  const repo = path.join(root, "repo");
+  git(root, ["clone", origin, repo]);
+  git(repo, ["config", "user.email", "test@example.com"]);
+  git(repo, ["config", "user.name", "Test"]);
+
+  const other = path.join(root, "other");
+  git(root, ["clone", origin, other]);
+  git(other, ["config", "user.email", "test@example.com"]);
+  git(other, ["config", "user.name", "Test"]);
+
+  return { origin, repo, other };
 }
 
 describe("git-worktree-service", () => {
@@ -59,5 +86,69 @@ describe("git-worktree-service", () => {
     expect(second.branch).toBe(first.branch);
 
     git(repo, ["worktree", "remove", "--force", first.worktreePath]);
+  });
+
+  it("syncs main safely (ff-only) and prunes merged local branches", { timeout: 30000 }, () => {
+    const { repo, other } = makeRepoWithOrigin();
+
+    // Create a merged local branch that should be deleted (points at main).
+    git(repo, ["branch", "feature/merged"]);
+
+    // Create an unmerged local branch that must NOT be deleted.
+    git(repo, ["checkout", "-b", "feature/unmerged"]);
+    fs.writeFileSync(path.join(repo, "unmerged.txt"), "unmerged\n", "utf8");
+    git(repo, ["add", "unmerged.txt"]);
+    git(repo, ["commit", "-m", "unmerged"]);
+    git(repo, ["checkout", "main"]);
+
+    // Advance origin from another clone so this repo is behind (not diverged).
+    fs.writeFileSync(path.join(other, "upstream.txt"), "upstream\n", "utf8");
+    git(other, ["add", "upstream.txt"]);
+    git(other, ["commit", "-m", "upstream"]);
+    git(other, ["push"]);
+
+    const before = git(repo, ["rev-parse", "HEAD"]);
+    const result = syncProjectGit(repo);
+
+    expect(result.isGit).toBe(true);
+    expect(result.fetched).toBe(true);
+    expect(result.fastForwarded).toBe(true);
+    expect(result.mergedLocalBranchesDeleted).toContain("feature/merged");
+    expect(result.mergedLocalBranchesDeleted).not.toContain("feature/unmerged");
+    expect(result.mergedLocalBranchesDeleted).not.toContain("main");
+
+    const after = git(repo, ["rev-parse", "HEAD"]);
+    expect(after).not.toBe(before);
+    expect(fs.existsSync(path.join(repo, "upstream.txt"))).toBe(true);
+
+    const branches = git(repo, ["branch", "--format=%(refname:short)"])
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    expect(branches).toContain("main");
+    expect(branches).toContain("feature/unmerged");
+    expect(branches).not.toContain("feature/merged");
+  });
+
+  it("does not fast-forward a dirty default branch", { timeout: 30000 }, () => {
+    const { repo, other } = makeRepoWithOrigin();
+
+    // Advance origin so repo would be behind.
+    fs.writeFileSync(path.join(other, "upstream2.txt"), "upstream\n", "utf8");
+    git(other, ["add", "upstream2.txt"]);
+    git(other, ["commit", "-m", "upstream2"]);
+    git(other, ["push"]);
+
+    // Make local dirty.
+    fs.writeFileSync(path.join(repo, "README.md"), "local dirty\n", "utf8");
+
+    const before = git(repo, ["rev-parse", "HEAD"]);
+    const result = syncProjectGit(repo);
+
+    expect(result.fetched).toBe(true);
+    expect(result.fastForwarded).not.toBe(true);
+    expect(result.fastForwardSkipped).toMatch(/dirty/i);
+    expect(git(repo, ["rev-parse", "HEAD"])).toBe(before);
+    expect(fs.readFileSync(path.join(repo, "README.md"), "utf8")).toContain("local dirty");
   });
 });
