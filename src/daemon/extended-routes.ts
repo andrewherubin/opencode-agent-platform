@@ -10,6 +10,7 @@ import { createTask } from "./task-service.js";
 import type { LogService } from "./log-service.js";
 import { createBugfixTask, getDiagnostic, listDiagnostics } from "./bugfix-service.js";
 import { syncProjectGit } from "./git-worktree-service.js";
+import { getGitHubContext } from "./github-service.js";
 import { type LogLevel, type LogQuery, type LogRecord } from "../core/logger.js";
 
 export interface ExtendedRouteContext {
@@ -261,7 +262,7 @@ export async function handleExtendedRoutes(
     return true;
   }
 
-  const match = pathname.match(/^\/api\/projects\/([^/]+)(?:\/(scan|onboard|git-sync))?$/);
+  const match = pathname.match(/^\/api\/projects\/([^/]+)(?:\/(scan|onboard|git-sync|github))?$/);
   if (match) {
     const projectID = decodeURIComponent(match[1]);
     const action = match[2];
@@ -272,6 +273,11 @@ export async function handleExtendedRoutes(
     }
     if (!action && method === "GET") {
       sendJson(res, 200, getProjectDetail(db, projectID));
+      return true;
+    }
+    if (action === "github" && method === "GET") {
+      const github = await getGitHubContext(project.path);
+      sendJson(res, 200, { github });
       return true;
     }
     if (action === "scan" && method === "POST") {
