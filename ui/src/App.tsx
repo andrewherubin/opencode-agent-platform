@@ -14,7 +14,7 @@ export interface WorktreeEntry { path: string; branch?: string; detached?: boole
 interface GitInfo { available?: boolean; branch?: string; remote?: string; dirty?: boolean; changedFiles?: number; lastCommit?: { hash?: string; message?: string; date?: string }; status?: string; worktrees?: WorktreeEntry[] }
 interface ContextInfo { agentsMd?: boolean; skillsDir?: boolean; skills?: number; configFiles?: string[]; hasPackageJson?: boolean; hasTests?: boolean }
 interface ProjectDetail { project?: Project; stats?: Project["stats"]; git?: GitInfo; context?: ContextInfo; tasks?: Task[] }
-interface Task { id?: string; title?: string; goal?: string; status?: string; agent?: string | null; project_id?: string; project_path?: string; parent_task_id?: string | null; root_task_id?: string | null; created_at?: number; updated_at?: number; completed_at?: number; result?: string | null; policy?: string }
+interface Task { id?: string; title?: string; goal?: string; status?: string; agent?: string | null; project_id?: string; project_path?: string; parent_task_id?: string | null; root_task_id?: string | null; created_at?: number; started_at?: number | null; updated_at?: number; completed_at?: number; result?: string | null; policy?: string }
 interface AlertRow { id?: string; type?: string; severity?: string; title?: string; message?: string; created_at?: number; dismissed_at?: number | null }
 interface UsageSummary { calls?: number; inputTokens?: number; outputTokens?: number; reasoningTokens?: number; cacheReadTokens?: number; cacheWriteTokens?: number; reportedCost?: number; estimatedCost?: number; failures?: number }
 interface Health { status?: string; version?: string; pid?: number; startedAt?: number; home?: string }
@@ -222,13 +222,15 @@ export function App() {
           </div>
         )}
 
-        {page === "run" && <RunPage projects={projects} selectedProjectPath={activeProjectPath} setSelectedProjectPath={setSelectedProjectPath} model={model} setModel={setModel} prompt={prompt} setPrompt={setPrompt} onRun={onRun} runBusy={runBusy} runMsg={runMsg} tasks={visibleTasks.slice(0,8)} onSelectTask={(id:string)=>{setSelectedTaskId(id); setPage("agents");}} />}
-        {page === "projects" && <ProjectsPage projects={projects} refresh={refresh} onSelect={(p:Project)=>{setSelectedProjectPath(p.path); setPage("run");}} />}
-        {page === "agents" && <AgentsPage tasks={tasks} selectedTaskId={selectedTaskId} setSelectedTaskId={setSelectedTaskId} taskDetail={taskDetail} taskTree={taskTree} refresh={refresh} />}
-        {page === "metrics" && <MetricsPage usage={usage} metrics={metrics} timeseries={timeseries} />}
-        {page === "alerts" && <AlertsPage alerts={alerts} refresh={refresh} />}
-        {page === "logs" && <LogsPage onOpenTask={(id) => { setSelectedTaskId(id); setPage("agents"); }} />}
-        {page === "settings" && <SettingsPage health={health} healthErr={healthErr} />}
+        <div className="pageBody">
+          {page === "run" && <RunPage projects={projects} selectedProjectPath={activeProjectPath} setSelectedProjectPath={setSelectedProjectPath} model={model} setModel={setModel} prompt={prompt} setPrompt={setPrompt} onRun={onRun} runBusy={runBusy} runMsg={runMsg} tasks={visibleTasks.slice(0,8)} onSelectTask={(id:string)=>{setSelectedTaskId(id); setPage("agents");}} />}
+          {page === "projects" && <ProjectsPage projects={projects} refresh={refresh} onSelect={(p:Project)=>{setSelectedProjectPath(p.path); setPage("run");}} />}
+          {page === "agents" && <AgentsPage tasks={tasks} projects={projects} selectedTaskId={selectedTaskId} setSelectedTaskId={setSelectedTaskId} taskDetail={taskDetail} taskTree={taskTree} refresh={refresh} />}
+          {page === "metrics" && <MetricsPage usage={usage} metrics={metrics} timeseries={timeseries} />}
+          {page === "alerts" && <AlertsPage alerts={alerts} refresh={refresh} />}
+          {page === "logs" && <LogsPage onOpenTask={(id) => { setSelectedTaskId(id); setPage("agents"); }} />}
+          {page === "settings" && <SettingsPage health={health} healthErr={healthErr} />}
+        </div>
       </main>
     </div>
   );
@@ -516,55 +518,13 @@ function ProjectsPage({projects, refresh, onSelect}: {projects: Project[]; refre
   );
 }
 
-function TaskTree({nodes, allTasks, depth, selectedTaskId, onSelect}: {nodes: Task[]; allTasks: Task[]; depth: number; selectedTaskId: string; onSelect: (id:string)=>void}) {
-  return (
-    <div style={{marginLeft: depth === 0 ? 0 : 18, borderLeft: depth === 0 ? undefined : "1px solid #223055", paddingLeft: depth === 0 ? 0 : 10, display:"flex", flexDirection:"column", gap:8}}>
-      {nodes.map(t => {
-        const children = allTasks.filter(x => x.parent_task_id === t.id && x.id !== t.id);
-        const followups = children.filter(isFollowupTask);
-        const subagents = children.filter(x => !isFollowupTask(x));
-        return (
-          <div key={t.id}>
-            <button
-              type="button"
-              className="listItem"
-              onClick={()=>t.id && onSelect(t.id)}
-              style={{cursor:"pointer", borderColor: selectedTaskId===t.id ? "#4b6ab0" : undefined, textAlign:"left", width:"100%"}}
-              aria-pressed={selectedTaskId===t.id}
-            >
-              <div className="listTop"><div className="listTitle">{t.title || t.goal || "Untitled"}</div><span className={pillClass(t.status)}>{t.status}</span></div>
-              <div className="listMeta hoverOnly">{t.agent || "agent"} · {shortId(t.id)} · {fmtTime(t.updated_at || t.created_at)}</div>
-            </button>
-            {followups.length > 0 && (
-              <div className="followupList">
-                {followups.map(f => (
-                  <button
-                    key={f.id}
-                    type="button"
-                    className="listItem followupItem"
-                    onClick={()=>f.id && onSelect(f.id)}
-                    style={{cursor:"pointer", borderColor: selectedTaskId===f.id ? "#4b6ab0" : undefined, textAlign:"left", width:"100%"}}
-                    aria-pressed={selectedTaskId===f.id}
-                  >
-                    <div className="listTop"><div className="listTitle">↩ {f.goal || f.title || "Follow-up"}</div><span className="pill followup">follow-up</span></div>
-                    <div className="listMeta">{f.agent || "agent"} · {shortId(f.id)} · {fmtTime(f.updated_at || f.created_at)}</div>
-                  </button>
-                ))}
-              </div>
-            )}
-            {subagents.length > 0 && <div style={{marginTop:8}}><TaskTree nodes={subagents} allTasks={allTasks} depth={depth+1} selectedTaskId={selectedTaskId} onSelect={onSelect} /></div>}
-          </div>
-        );
-      })}
-    </div>
-  );
-}
 
-function AgentsPage({tasks, selectedTaskId, setSelectedTaskId, taskDetail, taskTree, refresh}: any) {
-  const roots = tasks.filter((t:Task) => !t.parent_task_id || !tasks.some((x:Task)=>x.id===t.parent_task_id));
+function AgentsPage({tasks, projects, selectedTaskId, setSelectedTaskId, taskDetail, taskTree, refresh}: any) {
   const [events, setEvents] = useState<any[]>([]);
   const [cancelBusy, setCancelBusy] = useState(false);
   const [cancelMsg, setCancelMsg] = useState<{kind:"ok"|"error"; text:string} | null>(null);
+  const [showAll, setShowAll] = useState(false);
+  const [dismissBusy, setDismissBusy] = useState("");
   useEffect(() => { setCancelMsg(null); }, [selectedTaskId, taskDetail?.status]);
   useEffect(() => {
     if (!selectedTaskId) { setEvents([]); return; }
@@ -580,113 +540,129 @@ function AgentsPage({tasks, selectedTaskId, setSelectedTaskId, taskDetail, taskT
     return () => { cancelled = true; clearInterval(id); };
   }, [selectedTaskId]);
   const progress = events.filter(e => e.type === "task.progress").map(e => { try { return { ts: e.created_at, ...JSON.parse(e.data || "{}") }; } catch { return { ts: e.created_at, kind: "event" }; } });
-  const life = events.filter(e => e.type !== "task.progress");
   const isActive = taskDetail && (taskDetail.status === "running" || taskDetail.status === "queued");
   const canCancel = taskDetail && (taskDetail.status === "queued" || taskDetail.status === "running");
 
   async function cancelSelected() {
     if (!taskDetail?.id) return;
-    setCancelBusy(true);
-    setCancelMsg(null);
-    try {
-      await postJson(`/api/tasks/${taskDetail.id}/cancel`, {});
-      setCancelMsg({ kind: "ok", text: "Cancel requested." });
-      await refresh();
-    } catch (err) {
-      setCancelMsg({ kind: "error", text: `Cancel failed: ${String(err)}` });
-    } finally {
-      setCancelBusy(false);
-    }
+    setCancelBusy(true); setCancelMsg(null);
+    try { await postJson(`/api/tasks/${taskDetail.id}/cancel`, {}); setCancelMsg({ kind: "ok", text: "Cancel requested." }); await refresh(); }
+    catch (err) { setCancelMsg({ kind: "error", text: `Cancel failed: ${String(err)}` }); }
+    finally { setCancelBusy(false); }
+  }
+  async function dismissTask(id: string) {
+    setDismissBusy(id);
+    try { await postJson(`/api/tasks/${id}/dismiss`, {}); if (selectedTaskId === id) setSelectedTaskId(""); await refresh(); } catch { /* ignore */ }
+    finally { setDismissBusy(""); }
   }
 
   const [followup, setFollowup] = useState("");
   const [followupBusy, setFollowupBusy] = useState(false);
   const [followupMsg, setFollowupMsg] = useState<{kind:"ok"|"error"; text:string} | null>(null);
   useEffect(() => { setFollowup(""); setFollowupMsg(null); }, [selectedTaskId]);
-
   async function sendFollowup(e: React.FormEvent) {
     e.preventDefault();
     if (!taskDetail?.id || !followup.trim()) return;
     setFollowupBusy(true); setFollowupMsg(null);
-    try {
-      await postJson(`/api/tasks/${taskDetail.id}/followup`, { prompt: followup.trim() });
-      setFollowupMsg({ kind: "ok", text: "Follow-up queued." });
-      setFollowup("");
-      await refresh();
-    } catch (err) {
-      setFollowupMsg({ kind: "error", text: String(err) });
-    } finally {
-      setFollowupBusy(false);
-    }
+    try { await postJson(`/api/tasks/${taskDetail.id}/followup`, { prompt: followup.trim() }); setFollowupMsg({ kind: "ok", text: "Follow-up queued." }); setFollowup(""); await refresh(); }
+    catch (err) { setFollowupMsg({ kind: "error", text: String(err) }); }
+    finally { setFollowupBusy(false); }
+  }
+
+  const now = Date.now();
+  const RECENT_MS = 6 * 60 * 60 * 1000;
+  const isDismissed = (t: Task) => parsePolicy(t.policy).dismissed === true;
+  const isRecentOrActive = (t: Task) => t.status === "running" || t.status === "queued" || ((t.updated_at || t.created_at || 0) > now - RECENT_MS);
+  const visible = (tasks as Task[]).filter(t => !isFollowupTask(t) && (showAll || (!isDismissed(t) && isRecentOrActive(t))));
+  const roots = visible.filter((t:Task) => !t.parent_task_id || !visible.some((x:Task)=>x.id===t.parent_task_id));
+  const byProject = new Map<string, Task[]>();
+  for (const t of roots) {
+    const key = t.project_id || "__general__";
+    const arr = byProject.get(key) || [];
+    arr.push(t);
+    byProject.set(key, arr);
+  }
+  const projectName = (id: string) => id === "__general__" ? "General (no project)" : ((projects || []).find((p:Project)=>p.id===id)?.name || "Project");
+  const groups = Array.from(byProject.entries()).sort((a,b) => (a[0] === "__general__" ? 1 : b[0] === "__general__" ? -1 : projectName(a[0]).localeCompare(projectName(b[0]))));
+
+  // high-level "what it's doing" = latest text/reasoning progress, else result
+  const latestText = [...progress].reverse().find((p:any) => (p.kind === "text" || p.kind === "reasoning") && p.text)?.text;
+  const workingOn = latestText ? String(latestText).slice(0, 4000) : (taskDetail?.result ? renderResult(taskDetail.result) : "");
+
+  function AgentCard({t, depth}:{t:Task; depth:number}) {
+    const kids = (tasks as Task[]).filter(x => x.parent_task_id === t.id && x.id !== t.id && !isFollowupTask(x) && (showAll || (!isDismissed(x) && (isRecentOrActive(x) || t.status === "running" || t.status === "queued"))));
+    const followups = (tasks as Task[]).filter(x => x.parent_task_id === t.id && isFollowupTask(x));
+    const active = t.status === "running" || t.status === "queued";
+    return (
+      <div className={`agentCard ${active ? "agentActive" : ""}`} style={{marginLeft: depth ? 14 : 0}}>
+        <button type="button" className="agentCardMain" onClick={()=>t.id && setSelectedTaskId(t.id)} aria-pressed={selectedTaskId===t.id} style={{borderColor: selectedTaskId===t.id ? "#4b6ab0" : undefined}}>
+          <div className="listTop">
+            <div className="listTitle">{t.title || t.goal || "Untitled"}</div>
+            <div className="split"><span className="pill">{t.agent || "agent"}</span><span className={pillClass(t.status)}>{t.status || "unknown"}</span></div>
+          </div>
+          <div className="listMeta">{fmtTime(t.updated_at || t.created_at)}{active ? ` · ${fmtDuration(Date.now() - (t.started_at || t.created_at || Date.now()))}` : ""}{followups.length ? ` · ${followups.length} follow-up${followups.length>1?"s":""}` : ""}</div>
+          <div className="listMeta hoverOnly mono">{shortId(t.id)}</div>
+        </button>
+        {kids.length > 0 && <div className="agentPod">{kids.map(k => <AgentCard key={k.id} t={k} depth={depth+1} />)}</div>}
+      </div>
+    );
   }
 
   return (
     <div className="grid two">
-      <div className="card">
-        <div className="cardHeader"><div><h2 className="cardTitle">Sessions</h2><p className="cardSub">Root tasks and their subagent work. Select one to view its conversation.</p></div></div>
-        {tasks.length === 0 && <div className="empty">No tasks.</div>}
-        {tasks.length > 0 && <TaskTree nodes={roots} allTasks={tasks} depth={0} selectedTaskId={selectedTaskId} onSelect={setSelectedTaskId} />}
+      <div className="card" style={{minHeight:0, display:"flex", flexDirection:"column"}}>
+        <div className="cardHeader">
+          <div><h2 className="cardTitle">Agents</h2><p className="cardSub">Active and recent agents, grouped by project. Subagents nest under their parent.</p></div>
+          <label className="muted small" style={{display:"flex", alignItems:"center", gap:8}}><input type="checkbox" checked={showAll} onChange={e=>setShowAll(e.target.checked)} style={{width:"auto"}} />Show all</label>
+        </div>
+        <div style={{overflow:"auto", minHeight:0, display:"flex", flexDirection:"column", gap:16}}>
+          {groups.length === 0 && <div className="empty">No {showAll ? "" : "active or recent "}agents.</div>}
+          {groups.map(([pid, items]) => (
+            <div key={pid} className="projectGroup">
+              <div className="projectGroupHeader"><span className="projectGroupName">{projectName(pid)}</span><span className="muted small">{items.length} agent{items.length===1?"":"s"}</span></div>
+              <div className="agentGrid">{items.map(t => <AgentCard key={t.id} t={t} depth={0} />)}</div>
+            </div>
+          ))}
+        </div>
       </div>
       <div className="card" style={{display:"flex", flexDirection:"column", minHeight:0}}>
-        <div className="cardHeader"><div><h2 className="cardTitle">Conversation</h2><p className="cardSub">Live activity, result, and follow-ups.</p></div></div>
-        {!taskDetail && <div className="empty">Select a task to inspect.</div>}
+        <div className="cardHeader">
+          <div><h2 className="cardTitle">Agent detail</h2><p className="cardSub">High-level view of what the selected agent is doing.</p></div>
+          {taskDetail && !isActive && <button type="button" className="btn ghost" onClick={()=>taskDetail.id && dismissTask(taskDetail.id)} disabled={dismissBusy===taskDetail.id}>{dismissBusy===taskDetail.id?"Dismissing…":"Dismiss"}</button>}
+        </div>
+        {!taskDetail && <div className="empty">Select an agent to inspect.</div>}
         {taskDetail && (
-          <div className="list" style={{flex:1, minHeight:0}}>
+          <div className="list" style={{flex:1, minHeight:0, overflow:"auto"}}>
             <div className="listItem">
               <div className="listTop">
                 <div className="listTitle">{taskDetail.title || taskDetail.goal}</div>
                 <div className="split">
+                  <span className="pill">{taskDetail.agent || "agent"}</span>
                   <span className={pillClass(taskDetail.status)}>{taskDetail.status}</span>
                   {canCancel && <button type="button" className="btn ghost" onClick={cancelSelected} disabled={cancelBusy}>{cancelBusy ? "Cancelling..." : "Cancel"}</button>}
                 </div>
               </div>
-              <div className="listMeta">Agent: {taskDetail.agent || "—"} · Created: {fmtTime(taskDetail.created_at)} · Updated: {fmtTime(taskDetail.updated_at)}</div>
+              <div className="listMeta">Created: {fmtTime(taskDetail.created_at)} · Updated: {fmtTime(taskDetail.updated_at)}{isActive ? ` · Elapsed ${fmtDuration(Date.now() - (taskDetail.started_at || taskDetail.created_at || Date.now()))}` : ""}</div>
               <div className="listMeta mono hoverOnly">ID: {taskDetail.id}</div>
               {cancelMsg && <div className={`msg ${cancelMsg.kind}`}>{cancelMsg.text}</div>}
             </div>
 
             <div>
-              <div className="statLabel" style={{marginBottom:8}}>Live activity {isActive && <span className="pill running" style={{marginLeft:8}}>working…</span>}</div>
-              {isActive && <div className="listMeta" style={{marginBottom:8}}>Elapsed: {fmtDuration(Date.now() - (taskDetail.started_at || taskDetail.created_at || Date.now()))}. Output streams below.</div>}
-              <div className="list" style={{maxHeight:260, overflow:"auto"}}>
-                {progress.length === 0 && <div className="muted">{isActive ? "Waiting for first event from the agent…" : "No progress events."}</div>}
-                {progress.slice(-40).map((p:any, i:number)=>(
-                  <div key={i} className="listItem">
-                    <div className="listTop">
-                      <div className="listTitle">
-                        {p.kind === "tool_use" ? `tool: ${p.tool}` : p.kind === "step_start" ? "step started" : p.kind === "step_finish" ? "step finished" : p.kind === "retry" ? "retrying" : p.kind === "error" ? "error" : p.kind}
-                      </div>
-                      <span className="muted small">{new Date(p.ts).toLocaleTimeString()}</span>
-                    </div>
-                    {p.text && <div className="listMeta" style={{whiteSpace:"pre-wrap"}}>{String(p.text).slice(0, 1200)}</div>}
-                    {p.kind === "tool_use" && p.input && <div className="listMeta mono">{String(p.input).slice(0, 400)}</div>}
-                    {p.kind === "tool_use" && p.status && <div className="listMeta">{p.status}</div>}
-                    {p.kind === "error" && p.message && <div className="listMeta" style={{color:"#ffb8b8"}}>{p.message}</div>}
-                    {p.kind === "step_finish" && p.tokens && <div className="listMeta">tokens: {fmtNum(p.tokens.input)} in / {fmtNum(p.tokens.output)} out{p.cost !== undefined ? ` · $${Number(p.cost).toFixed(4)}` : ""}</div>}
-                  </div>
-                ))}
-              </div>
+              <div className="statLabel" style={{marginBottom:8}}>Working on {isActive && <span className="pill running" style={{marginLeft:8}}>live</span>}</div>
+              <div className="listItem mdWrap"><Markdown text={workingOn || (isActive ? "Waiting for the agent to report progress…" : "No result yet.")} /></div>
             </div>
 
-            {life.length > 0 && <div><div className="statLabel" style={{marginBottom:8}}>Lifecycle</div><div className="list" style={{maxHeight:120, overflow:"auto"}}>{life.map((e:any)=>(<div key={e.id} className="listItem"><div className="listTop"><div className="listTitle">{e.type}</div><span className="muted small">{new Date(e.created_at).toLocaleTimeString()}</span></div></div>))}</div></div>}
-
             <div>
-              <div className="statLabel" style={{marginBottom:8}}>Subtasks</div>
-              <div className="list" style={{maxHeight:160, overflow:"auto"}}>
-                {taskTree.length <= 1 && <div className="muted">No subtasks.</div>}
+              <div className="statLabel" style={{marginBottom:8}}>Subagents / follow-ups</div>
+              <div className="list">
+                {taskTree.length <= 1 && <div className="muted">No subagents.</div>}
                 {taskTree.filter((t:Task)=>t.id !== taskDetail.id).map((t:Task)=>(
                   <button type="button" className="listItem" key={t.id} onClick={()=>setSelectedTaskId(t.id)} style={{cursor:"pointer", textAlign:"left", width:"100%", borderColor: selectedTaskId===t.id ? "#4b6ab0" : undefined}}>
-                    <div className="listTop"><div className="listTitle">{isFollowupTask(t) ? "↩ " : ""}{t.title || t.goal}</div><div className="split">{isFollowupTask(t) && <span className="pill followup">follow-up</span>}<span className={pillClass(t.status)}>{t.status}</span></div></div>
-                    <div className="listMeta hoverOnly">{t.agent || "agent"} · {shortId(t.id)}</div>
+                    <div className="listTop"><div className="listTitle">{isFollowupTask(t) ? "↩ " : ""}{t.title || t.goal}</div><div className="split">{isFollowupTask(t) && <span className="pill followup">follow-up</span>}<span className="pill">{t.agent || "agent"}</span><span className={pillClass(t.status)}>{t.status}</span></div></div>
                   </button>
                 ))}
               </div>
             </div>
-
-            <details>
-              <summary className="statLabel" style={{cursor:"pointer", marginBottom:8}}>Result (details)</summary>
-              <div className="listItem mdWrap"><Markdown text={renderResult(taskDetail.result)} /></div>
-            </details>
 
             <div className="listItem">
               <div className="statLabel" style={{marginBottom:8}}>Follow up</div>
