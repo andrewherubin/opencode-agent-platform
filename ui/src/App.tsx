@@ -311,6 +311,9 @@ function ProjectsPage({projects, refresh, onSelect}: {projects: Project[]; refre
         if (Array.isArray(result.prunedWorktrees) && result.prunedWorktrees.length > 0) {
           parts.push(`removed ${result.prunedWorktrees.length} stale worktree(s)`);
         }
+        if (Array.isArray(result.worktreePruneSkipped) && result.worktreePruneSkipped.length > 0) {
+          parts.push(`${result.worktreePruneSkipped.length} worktree(s) kept (unmerged work with local changes)`);
+        }
         if (Array.isArray(result.errors) && result.errors.length > 0) parts.push(`errors: ${result.errors.join("; ")}`);
         setMsg({ kind: result.errors?.length ? "error" : "ok", text: parts.join(" · ") || "Git sync complete." });
       } else {
@@ -351,6 +354,11 @@ function ProjectsPage({projects, refresh, onSelect}: {projects: Project[]; refre
     if (typeof v === "string" && v) set(v);
   }
   const canPickDirectory = typeof (window as unknown as { quarterdeck?: { selectDirectory?: unknown } }).quarterdeck?.selectDirectory === "function";
+
+  const taskWorktrees = (detail?.git?.worktrees || []).filter((w: WorktreeEntry) => !w.isMain && !w.bare);
+  const staleWorktrees = taskWorktrees.filter((w) => !w.active).length;
+  const activeWorktrees = taskWorktrees.filter((w) => w.active).length;
+  const needsOnboard = detail?.context ? (!detail.context.agentsMd || (detail.context.skills || 0) === 0) : false;
 
   return (
     <div className="grid" style={{gap:16}}>
@@ -453,7 +461,10 @@ function ProjectsPage({projects, refresh, onSelect}: {projects: Project[]; refre
       {detail && (
         <div className="card">
           <div className="cardHeader">
-            <div><h2 className="cardTitle">{detail.project?.name}</h2><p className="cardSub mono">{detail.project?.path}</p></div>
+            <div>
+              <h2 className="cardTitle" style={{display:"inline-flex", alignItems:"center", gap:8}}>{detail.project?.name}{needsOnboard ? <span className="pill warn">needs onboarding</span> : <span className="pill ok">onboarded</span>}</h2>
+              <p className="cardSub mono">{detail.project?.path}</p>
+            </div>
             <div className="split">
               <button className="btn ghost" onClick={scan} disabled={busy}>Scan</button>
               <button className="btn ghost" onClick={syncGit} disabled={busy}>Sync & clean worktrees</button>
@@ -475,6 +486,7 @@ function ProjectsPage({projects, refresh, onSelect}: {projects: Project[]; refre
                         <span className="pill">{detail.git.changedFiles || 0} changed</span>
                         <span className="pill ok">main tracked</span>
                       </div>
+                      <div className="listMeta" style={{marginBottom:10}}>{activeWorktrees} active worktree{activeWorktrees===1?"":"s"} where agents are working · {staleWorktrees} stale (cleanable with “Sync & clean worktrees”)</div>
                       <GitTree git={detail.git} worktrees={detail.git.worktrees} />
                       <details style={{marginTop:10}}>
                         <summary className="muted small" style={{cursor:"pointer"}}>Details</summary>
