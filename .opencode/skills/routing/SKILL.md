@@ -15,13 +15,19 @@ Load when changing `src/core/*`, `src/plugin/router.ts`, or daemon router state 
 
 ## Ranking rules (ranking.ts)
 - Sort order: non-cooled before cooled (cooled by earliest recovery) -> task-aware tier order -> higher `score` -> lower price -> key. Quick tasks put local first; for other task kinds free and subscription rank side by side on `score` (a capable subscription model can beat a weak free one), with local as a fallback and paid last.
-- `scoreModel` = family base (`FAMILY_BASES`) + task-kind bonuses + context/session bonuses; `costPenalty` is log-scaled (paid x4, subscription x2). Free and subscription candidates rank side by side on `score` (capability minus cost) so a subscriber's `opencode-go` model is not pushed aside by the shared, rate-limited free bucket.
+- `scoreModel` = family base (`FAMILY_BASES`) + task-kind bonuses + context/session bonuses; `costPenalty` is log-scaled (paid x4, subscription x2). Free and subscription candidates rank side by side on `score` (capability minus cost) so a subscriber's `opencode-go` model is not pushed aside by the shared, rate-limited free bucket — never fall back to the free tier *over* subscription just to save a close call.
+- Token efficiency: `scoreModel` no longer rewards oversized context windows for heavy sessions; instead a window far larger than the request needs gets a small penalty (non-`explore`), so a tight context fit wins and OpenCode compacts sooner. Reasoning (`flags.reason`) models are penalized for `quick` and `explore` to avoid burning reasoning tokens on mechanical loops.
 - Modality and context-fit filters soften when nothing matches: modality filtering applies only if some candidate supports the required modalities, and context fit falls back to all non-local candidates. Callers must still handle "no feasible candidate".
 - `candidateCooldownKeys` checks model and provider keys plus shared `openrouter:free` / `opencode:free` buckets.
 
 ## Estimation (estimate.ts)
 - `estimateRequestTokens`: chars/3.6 + 8 per message + 64 + attachment estimates (image 1000, pdf 2000, audio/video 1000, other 500); tool descriptions and schemas are included.
 - `fitsContext`: reserve 1024 local / 4096 cloud; fit factor 0.90 local / 0.95 cloud; local input is inflated to `max(input, 1.4 x input + 1200)`. Loosening this changes feasibility; update tests.
+
+## Context efficiency (context.ts, router.ts)
+- Before estimation, `SmartRouter.onContext` prunes the assembled request with `pruneRequestContext` when it exceeds `contextBudgetTokens` (default 100 000; 0 disables; env `SMART_ROUTER_CONTEXT_BUDGET`). Old tool-result payloads outside the last `keepRecentMessages` are replaced with short placeholders so the provider request (and the feasibility estimate) shrink instead of re-sending unbounded history. Only reassign `event.messages` when a prune actually happens.
+- Auxiliary OpenCode request kinds route on kind, not prompt text: `event.kind === "title"` -> `quick`, `"compaction"` -> `explore`. Title model calls are also short-circuited entirely by a `session.title` hook (`plugin/titles.ts`).
+- Per-kind stickiness drops a locked subscription/paid model once a non-cooled free candidate outranks it, so paid fallback does not outlive a recovered free tier.
 
 ## Failures and state (limits.ts, state.ts)
 - `assessFailure` classifies by status/text/type into `rate_limit | quota | payment | auth | outage | unavailable`; non-switchable 4xx return null. Retry-after/reset hints from headers, body, and text are parsed; the longest wins, capped at 31 days. Per-day/week/hour/minute/month text selects bucket cooldowns; otherwise backoff is exponential from 30s (cap 15 min). Shared buckets get a 60s base.
