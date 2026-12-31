@@ -378,6 +378,26 @@ describe("rankCandidates", () => {
     expect(list[0]?.cooled).toBe(true);
     expect(list[0]?.candidate.local).toBe(true);
   });
+
+  it("routes to a metered paid model when free and subscription tiers are exhausted and paid is allowed", () => {
+    // Regression for "free usage limit reached": when both the shared free bucket and the
+    // subscriber allowance cool down, a request must still fall back to a paid model instead of
+    // rejecting or hanging. Local is excluded so the cloud-only situation is isolated.
+    const state = emptyState();
+    for (const candidate of candidates()) {
+      if (candidate.tier === TIER_FREE || candidate.tier === TIER_SUBSCRIPTION) {
+        coolCandidate(state, candidate, NOW + 3_600_000);
+      }
+    }
+    const list = rankCandidates(candidates(), analyzePrompt("Fix the bug in src/app.ts"), state, {
+      now: NOW,
+      allowPaid: true,
+      excludeKeys: new Set(["lmstudio/qwen/qwen3-1.7b"]),
+    });
+    expect(list.length).toBeGreaterThan(0);
+    expect(list[0]?.candidate.tierLabel).toBe("paid");
+    expect(list[0]?.cooled).toBe(false);
+  });
 });
 
 describe("scoreModel task fit", () => {
@@ -402,6 +422,60 @@ describe("scoreModel task fit", () => {
     const qwen = map.get("lmstudio/qwen/qwen3-1.7b") as Candidate;
     const mimo = map.get("opencode/mimo-v2.6-flash-free") as Candidate;
     expect(scoreModel(mimo, vision)).toBeGreaterThan(scoreModel(qwen, vision));
+  });
+});
+
+describe("scoreModel token efficiency", () => {
+  const zero = { input: 0, output: 0, cache: { read: 0, write: 0 } };
+  const providers: RawProvider[] = [{ id: "acme", name: "Acme", activation: "enabled", settings: {} }];
+
+  function make(id: string, name: string, context: number): RawModel {
+    return {
+      id,
+      providerID: "acme",
+      name,
+      cost: [{ ...zero }],
+      limit: { context, output: 32_000 },
+      capabilities: { tools: true, input: ["text"], output: ["text"] },
+      status: "active",
+      enabled: true,
+    };
+  }
+
+  it("prefers a tight context fit over an oversized window for ordinary work", () => {
+    const map = new Map(
+      normalizeModels([make("small", "Gemini", 200_000), make("big", "Gemini", 1_048_576)], providers).map(
+        (c) => [c.key, c] as const,
+      ),
+    );
+    const analysis = analyzePrompt("Fix the bug in src/app.ts");
+    expect(scoreModel(map.get("acme/small") as Candidate, analysis)).toBeGreaterThan(
+      scoreModel(map.get("acme/big") as Candidate, analysis),
+    );
+  });
+
+  it("penalizes reasoning models for quick prompts", () => {
+    const map = new Map(
+      normalizeModels([make("fast", "Gemini Flash", 200_000), make("think", "Gemini Flash R1", 200_000)], providers).map(
+        (c) => [c.key, c] as const,
+      ),
+    );
+    const analysis = analyzePrompt("hi");
+    expect(scoreModel(map.get("acme/fast") as Candidate, analysis)).toBeGreaterThan(
+      scoreModel(map.get("acme/think") as Candidate, analysis),
+    );
+  });
+
+  it("penalizes reasoning models for exploration", () => {
+    const map = new Map(
+      normalizeModels([make("fast", "Gemini Flash", 200_000), make("think", "Gemini Flash R1", 200_000)], providers).map(
+        (c) => [c.key, c] as const,
+      ),
+    );
+    const analysis = analyzePrompt("Explore the repository and list the modules");
+    expect(scoreModel(map.get("acme/fast") as Candidate, analysis)).toBeGreaterThan(
+      scoreModel(map.get("acme/think") as Candidate, analysis),
+    );
   });
 });
 

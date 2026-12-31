@@ -279,9 +279,16 @@ export function scoreModel(candidate: Candidate, analysis: PromptAnalysis): numb
   const projected = analysis.sessionInputTokens + analysis.estimatedTokens;
   const heavySession = projected > 120_000;
   const longCtx = context >= 1_000_000 ? 2 : context >= 500_000 ? 1 : 0;
-  const sessionCtxBonus = heavySession && context >= 500_000 ? 2 : 0;
   const sessionCtxPenalty = heavySession && context < 200_000 ? -4 : 0;
-  const ctxBonus = longCtx + sessionCtxBonus + sessionCtxPenalty;
+  // An oversized context window does not answer better, but it lets a session keep growing
+  // instead of compacting (each step re-sends the whole history) and charges/budgets for the
+  // full window. Penalize it so a tight context fit is preferred and OpenCode compacts sooner.
+  // `explore` is exempt: it wants long-context coverage to scan a repository in one pass.
+  const outputReserve = analysis.outputReserve ?? (candidate.local ? 1024 : 4096);
+  const required = projected + outputReserve;
+  const oversizePenalty =
+    analysis.kind !== "explore" && context > Math.max(4 * required, 262_144) ? -3 : 0;
+  const ctxBonus = longCtx + sessionCtxPenalty + oversizePenalty;
 
   const hasImage = candidate.inputModalities.includes("image");
   const hasVideo = candidate.inputModalities.includes("video");
@@ -302,7 +309,15 @@ export function scoreModel(candidate: Candidate, analysis: PromptAnalysis): numb
     case "writing":
       return raw * 0.85 + bonus * 0.15 + (flags.pro ? 1 : 0) - (flags.coder ? 3 : 0) - (flags.tiny ? 4 : 0) + ctxBonus * 0.5;
     case "quick":
-      return raw * 0.5 + (flags.flash ? 8 : 0) + (flags.lightning ? 4 : 0) + (flags.tiny ? 2 : 0) - (flags.pro ? 2 : 0);
+      return (
+        raw * 0.5 +
+        (flags.flash ? 8 : 0) +
+        (flags.lightning ? 4 : 0) +
+        (flags.tiny ? 2 : 0) -
+        (flags.pro ? 2 : 0) -
+        // Reasoning models burn huge reasoning-token counts on trivial prompts.
+        (flags.reason ? 6 : 0)
+      );
     case "vision":
       return (
         flags.base +
@@ -322,7 +337,9 @@ export function scoreModel(candidate: Candidate, analysis: PromptAnalysis): numb
         (flags.lightning ? 6 : 0) +
         (flags.coder ? 1 : 0) +
         (context >= 1_000_000 ? 5 : context >= 500_000 ? 3 : 0) -
-        (flags.tiny ? 4 : 0)
+        (flags.tiny ? 4 : 0) -
+        // Reasoning models burn huge reasoning-token counts on read-only exploration.
+        (flags.reason ? 4 : 0)
       );
     case "general":
     default:

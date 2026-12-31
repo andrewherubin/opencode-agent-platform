@@ -13,6 +13,7 @@ import {
   candidateCooldownKeys,
   normalizeModels,
   rankCandidates,
+  TIER_FREE,
   type RankedCandidate,
 } from "../core/ranking.js";
 import { previousHitsFor, pruneState, recordAssessment, sanitizeState } from "../core/state.js";
@@ -29,6 +30,7 @@ import {
   type RouterState,
 } from "../core/types.js";
 import { estimateRequestTokens, fitsContext } from "../core/estimate.js";
+import { pruneRequestContext } from "../core/context.js";
 
 export interface PromptEventLike {
   sessionID: string;
@@ -412,11 +414,19 @@ export class SmartRouter {
     excluded: ReadonlySet<string>,
   ): RankedCandidate | undefined {
     if (!currentKey || excluded.has(currentKey)) return undefined;
-    const current = pool.find((entry) => entry.candidate.key === currentKey && !entry.cooled);
-    if (!current) return undefined;
+    const currentIndex = pool.findIndex((entry) => entry.candidate.key === currentKey && !entry.cooled);
+    if (currentIndex === -1) return undefined;
+    const current = pool[currentIndex];
     const preferLocal = analysis.kind === "quick";
     if (!preferLocal && current.candidate.local && pool.some((entry) => !entry.candidate.local && !entry.cooled)) {
       return undefined;
+    }
+    // Don't keep a locked metered (subscription/paid) model when a non-cooled free
+    // candidate now outranks it. Otherwise a session that fell back to paid stays
+    // stuck there even after the free tier recovers.
+    if (current.candidate.tier > TIER_FREE) {
+      const freeAhead = pool.slice(0, currentIndex).some((entry) => !entry.cooled && entry.candidate.tier === TIER_FREE);
+      if (freeAhead) return undefined;
     }
     return current;
   }
@@ -890,14 +900,38 @@ export class SmartRouter {
       lastUserText = messageText(messages[messages.length - 1]?.content);
     }
 
+    // Trim accumulated history/tool output before estimation so the provider
+    // request (and the router's context fit test) sees the reduced request.
+    const pruned = pruneRequestContext(
+      {
+        system: event.system as any,
+        messages: messages as Array<{ role?: string; content?: unknown }>,
+        tools: event.tools as any,
+      },
+      { budgetTokens: this.config.contextBudgetTokens },
+    );
+    let estimatedMessages = messages;
+    if (pruned.pruned) {
+      event.messages = pruned.messages;
+      estimatedMessages = pruned.messages;
+      this.log(
+        `context action=prune before=${pruned.beforeTokens} after=${pruned.afterTokens} parts=${pruned.truncatedParts} session=${shortSession(event.sessionID)}`,
+      );
+    }
+
     const estimated = estimateRequestTokens({
       system: event.system as any,
-      messages: messages as Array<{ role?: string; content?: unknown }>,
+      messages: estimatedMessages as Array<{ role?: string; content?: unknown }>,
       tools: event.tools as any,
     });
 
     const analysis = analyzePrompt(lastUserText, { outputReserve: this.config.outputReserve });
     if (estimated > analysis.estimatedTokens) analysis.estimatedTokens = estimated;
+
+    // Auxiliary request kinds carry no meaningful task text; route them on the
+    // cheap/summarization profile instead of the raw last-user text.
+    if (event.kind === "title") analysis.kind = "quick";
+    else if (event.kind === "compaction") analysis.kind = "explore";
 
     const sessionID = event.sessionID ?? "context";
     const session = this.ensureSession(sessionID, now, event.agent);

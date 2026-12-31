@@ -64,4 +64,39 @@ describe("agent profiles", () => {
     expect(byAction.get("edit")).toBe("allow");
     expect(byAction.get("platform_delegate")).toBe("deny");
   });
+
+  it("keeps quick read-only with no wildcard allow and no shell/edit allows", () => {
+    const quick = AGENT_PROFILES.find((profile) => profile.name === "quick");
+    expect(quick).toBeDefined();
+
+    // No wildcard allow in the tool map.
+    expect(quick!.tools && "*" in quick!.tools && quick!.tools["*"] === true).toBe(false);
+
+    const rules = rulesForProfile(quick!);
+    const byAction = new Map(rules.map((rule) => [rule.action, rule.effect]));
+
+    expect(byAction.get("*")).toBe("deny");
+    expect(byAction.get("read")).toBe("allow");
+    expect(byAction.get("glob")).toBe("allow");
+    expect(byAction.get("grep")).toBe("allow");
+    expect(byAction.get("shell")).toBe("deny");
+    expect(byAction.get("edit")).toBe("deny");
+    expect(byAction.get("platform_delegate")).toBe("deny");
+    expect(byAction.get("webfetch")).toBe("deny");
+  });
+
+  it("keeps every profile system prompt short (<=400 chars)", () => {
+    for (const profile of AGENT_PROFILES) {
+      expect(profile.system.length, `${profile.name} system prompt too long`).toBeLessThanOrEqual(400);
+    }
+  });
+
+  it("keeps coder able to edit/shell but unable to delegate", () => {
+    const coder = AGENT_PROFILES.find((profile) => profile.name === "coder");
+    const rules = rulesForProfile(coder!);
+    const byAction = new Map(rules.map((rule) => [rule.action, rule.effect]));
+    expect(byAction.get("shell")).toBe("allow");
+    expect(byAction.get("edit")).toBe("allow");
+    expect(byAction.get("platform_delegate")).toBe("deny");
+  });
 });

@@ -26,6 +26,9 @@ export interface RouterConfig {
   includeProviders: string[];
   excludeProviders: string[];
   outputReserve: number;
+  /** Relative per-request context budget in tokens; larger accumulated history is
+   *  pruned of old tool-result payloads before estimation. 0 disables pruning. */
+  contextBudgetTokens: number;
   manualModel?: string;
 }
 
@@ -118,6 +121,14 @@ export function resolveConfig(
     includeProviders: listValue(firstDefined(opt("providers"), opt("includeProviders"), envRaw("SMART_ROUTER_PROVIDERS"))),
     excludeProviders: listValue(firstDefined(opt("excludeProviders"), envRaw("SMART_ROUTER_EXCLUDE_PROVIDERS"))),
     outputReserve: Math.round(numberValue(firstDefined(opt("outputReserve"), envRaw("SMART_ROUTER_OUTPUT_RESERVE")), 4096, 0, 1_000_000)),
+    contextBudgetTokens: Math.round(
+      numberValue(
+        firstDefined(opt("contextBudgetTokens"), envRaw("SMART_ROUTER_CONTEXT_BUDGET")),
+        100_000,
+        0,
+        2_000_000,
+      ),
+    ),
     manualModel: stringValue(firstDefined(opt("manualModel"), envRaw("SMART_ROUTER_MANUAL_MODEL")), "") || undefined,
   };
 }

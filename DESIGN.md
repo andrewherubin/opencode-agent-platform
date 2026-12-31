@@ -170,32 +170,40 @@ Per request, the plugin:
 
 1. **Classify.** Latest user intent -> `coding | reasoning | writing | quick | explore | vision |
    general`. Request kind overrides: `title` -> `quick`; `compaction` -> long-context summarize;
-   `generate` -> its own classification. Subagent requests include the child agent role.
-2. **Estimate real input tokens.** System parts + messages (text, tool calls/results,
+   `generate` -> its own classification. Subagent requests include the child agent role. Title
+   model calls are short-circuited entirely by a `session.title` hook that derives the title from
+   the first user message.
+2. **Prune accumulated history.** Before estimating, `pruneRequestContext` trims old tool-result
+   payloads when the assembled request exceeds `contextBudgetTokens` (default 100 000), so a long
+   agent loop does not re-send unbounded history every step; OpenCode still handles full heuristics
+   compaction when a model's window is actually exceeded.
+3. **Estimate real input tokens.** System parts + messages (text, tool calls/results,
    attachments) + tool JSON schemas + per-message framing overhead. Calibrated conservative
    estimator (chars/token with content-type adjustment) plus configurable safety margin.
    Attachments contribute modality requirements and token estimates (images: per-image budget).
-3. **Reserve output.** `required = estimatedInput + outputReserve` (output reserve from request
+4. **Reserve output.** `required = estimatedInput + outputReserve` (output reserve from request
    options/config, default e.g. 1024 for local, 4096 cloud). A model fits only if
    `required <= contextWindow * fitFactor` (local factor stricter, e.g. 0.90).
-4. **Build feasible set.** Filter inventory by:
+5. **Build feasible set.** Filter inventory by:
    - context fit (above)
    - required input modalities (image/pdf/audio/video) and text output
    - tools available
    - agent/task/project policy (tier permissions, local-only, allowed providers, budgets)
    - not on active cooldown, not quarantined by an open issue, not excluded for this request
-5. **Try tier order.** Pick top feasible candidate by tier then score.
-6. **Reuse-friendly stickiness.** When a session repeats a task kind it has already routed, the
+6. **Try tier order.** Pick top feasible candidate by tier then score.
+7. **Reuse-friendly stickiness.** When a session repeats a task kind it has already routed, the
    router reuses the model it chose for that kind while it remains feasible (not cooling, not
    excluded after a failure, still context/modality fit), so a multi-step chat or agent loop keeps
    one model per kind and preserves provider prompt-cache locality instead of re-ranking on every
-   request. A genuinely different task kind still re-selects a model that fits it.
-7. **Local lease gate.** If the pick is local: request a lease from the daemon
+   request. A genuinely different task kind still re-selects a model that fits it. A locked
+   subscription/paid model is released once a non-cooled free candidate outranks it, so a paid
+   fallback does not outlive a recovered free tier.
+8. **Local lease gate.** If the pick is local: request a lease from the daemon
    (`POST /api/local/lease` with request ID + session). Granted -> ensure local model loaded at
    configured context -> route. Busy or local start failure -> local is infeasible for this
    request; log `local-busy` and pick the next feasible non-local candidate (offload). Never queue
    behind the local model by default.
-8. **No feasible candidate:**
+9. **No feasible candidate:**
    - If context is oversize only because of conversation history and compaction can help, route
      the compaction step to the best long-context model, then re-evaluate the request.
    - Otherwise **reject**: throw a structured routing rejection before any provider call. The
@@ -690,6 +698,7 @@ agent handoff and orchestration.
 | Local busy policy | `offload` (no waiting) |
 | Local-only | off; per-project/task opt-in |
 | Output reserve | 1024 local / 4096 cloud (bounded by model output limit) |
+| Context budget | `contextBudgetTokens` 100 000 per request; older tool output pruned; 0 disables |
 | Fit factor | 0.90 local / 0.95 cloud |
 | Lease TTL | 120 s, renew every 15 s |
 | Alert thresholds | warn 80%, critical 95% / limited |

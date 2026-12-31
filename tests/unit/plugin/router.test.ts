@@ -305,6 +305,46 @@ describe("SmartRouter session stickiness", () => {
   });
 });
 
+describe("SmartRouter stickiness rebalance to recovered free models", () => {
+  it("returns to a free model after cooldowns expire instead of staying locked on a subscription model", async () => {
+    const host = new FakeHost();
+    // Cool every free candidate so the first context routes to the subscription model.
+    host.storage.set(
+      STORAGE_KEY,
+      cooldownState({
+        "model:mockfree/alpha": { until: NOW + 60_000 },
+        "model:mockfree/beta": { until: NOW + 60_000 },
+        "model:mockfree/gamma": { until: NOW + 60_000 },
+        "model:mockfree/acme/omega": { until: NOW + 60_000 },
+        "openrouter:free": { until: NOW + 60_000 },
+        "model:opencode-go/beam-contributor": { until: NOW + 60_000 },
+      }),
+    );
+    const router = new SmartRouter(config(), host);
+    await router.init();
+
+    const first = {
+      sessionID: "s1",
+      messages: [{ role: "user", content: "Fix the TypeScript build error in src/app.ts" }],
+      tools: {},
+    };
+    const chosen1 = await router.onContext(first as any);
+    expect(chosen1.tierLabel).toContain("subscription");
+
+    // Free models recover; stickiness must not keep the session locked on the
+    // metered subscription model now that a free candidate outranks it.
+    host.nowMs = NOW + 65_000;
+    const second = {
+      sessionID: "s1",
+      messages: [{ role: "user", content: "Fix the TypeScript build error in src/app.ts" }],
+      tools: {},
+    };
+    const chosen2 = await router.onContext(second as any);
+    expect(chosen2.key).toBe("mockfree/alpha");
+    expect(chosen2.tierLabel).toMatch(/^free/);
+  });
+});
+
 describe("SmartRouter retry fallback and durable cooldowns", () => {
   it("records a 429, switches models, persists state and speeds up the retry", async () => {
     const { host, router } = setup();
@@ -466,6 +506,28 @@ describe("SmartRouter retry fallback and durable cooldowns", () => {
     await sendPrompt(router, host, "s1", "m1", "Fix the TypeScript build error in src/app.ts");
     expect(host.switches.at(-1)).toMatchObject({ providerID: "opencode-go", id: "kimi-k3.2-flash" });
     expect(host.hasLog(/model=opencode-go\/kimi-k3\.2-flash tier=subscription:opencode-go/)).toBe(true);
+  });
+
+  it("routes a fresh request to a paid model when free and subscription tiers are exhausted", async () => {
+    // Regression for "free usage limit reached": with the shared free bucket and the subscriber
+    // allowance both cooling, a new prompt (not a retry) must switch to a paid model rather than
+    // reject or hang.
+    const { host, router } = setup();
+    const state = cooldownState({
+      "model:mockfree/alpha": { until: NOW + 3600_000 },
+      "model:mockfree/beta": { until: NOW + 3600_000 },
+      "model:mockfree/gamma": { until: NOW + 3600_000 },
+      "model:mockfree/acme/omega": { until: NOW + 3600_000 },
+      "provider:mockfree": { until: NOW + 3600_000 },
+      "openrouter:free": { until: NOW + 3600_000 },
+      "model:openrouter/z-ai/glm-5.3:free": { until: NOW + 3600_000 },
+      "provider:opencode-go": { until: NOW + 3600_000 },
+    });
+    host.storage.set(STORAGE_KEY, state);
+    await router.init();
+    await sendPrompt(router, host, "s1", "m1", "Fix the TypeScript build error in src/app.ts");
+    expect(host.switches.at(-1)).toMatchObject({ providerID: "openrouter", id: "anthropic/claude-sonnet-4.5" });
+    expect(host.hasLog(/tier=paid/)).toBe(true);
   });
 
   it("keeps cooldowns across router instances and prefers healthy models on the next process", async () => {
