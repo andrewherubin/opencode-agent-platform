@@ -8,6 +8,8 @@ import { SmartRouter, type RouterHost } from "./router.js";
 import { applyAgentProfiles } from "./agents.js";
 import { registerPlatformTools } from "./tools.js";
 import { pollUsageLimits } from "./usage-limits.js";
+import { callIdFromEvent } from "./telemetry.js";
+import { deriveTitleFromMessages } from "./titles.js";
 import { LogForwarder } from "./log-forwarder.js";
 import { createLogger, type LogLevel, type Logger } from "../core/logger.js";
 import type { Candidate, Issue } from "../core/types.js";
@@ -444,6 +446,20 @@ export default Plugin.define({
     await registerHook(cleanups, log, "session.http.response", async () =>
       (ctx as any).session?.hook?.("http.response", (event: any) => guard(() => router.onHttpResponse(event), log, "session.http.response")),
     );
+    // Derive session titles from the first user message so OpenCode skips the
+    // title-generation model request.
+    await registerHook(cleanups, log, "session.title", async () =>
+      (ctx as any).session?.hook?.("title", (event: any) => {
+        if (!config.enabled) return;
+        try {
+          if (event?.result !== undefined) return;
+          const title = deriveTitleFromMessages(event?.messages);
+          if (title) event.result = title;
+        } catch {
+          // never break session.title
+        }
+      }),
+    );
 
     // Tool hook
     await registerHook(cleanups, log, "tool.execute.before", async () =>
@@ -575,7 +591,7 @@ export default Plugin.define({
                 }
               }
               const call = {
-                id: asString(data.id) ?? randomUUID(),
+                id: callIdFromEvent(ev, data, randomUUID),
                 // OpenCode session IDs are not daemon session rows; omit to satisfy FK.
                 sessionID: undefined,
                 taskID,
@@ -639,7 +655,7 @@ export default Plugin.define({
                 const agent = (await host.getSession?.(sid))?.agent;
                 const cost = asNumber(data.cost) ?? 0;
                 const call = {
-                  id: randomUUID(),
+                  id: callIdFromEvent(ev, data, randomUUID),
                   // OpenCode session IDs are not daemon session rows; omit to satisfy the FK.
                   sessionID: undefined,
                   taskID,
@@ -709,7 +725,7 @@ export default Plugin.define({
                     }
                   }
                   await daemon.post("/api/calls", {
-                    id: asString(data.id) ?? randomUUID(),
+                    id: callIdFromEvent(ev, data, randomUUID),
                     // OpenCode session IDs are not daemon session rows; omit to satisfy FK.
                     sessionID: undefined,
                     taskID: execTaskID,
