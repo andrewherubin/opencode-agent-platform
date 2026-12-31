@@ -19,7 +19,7 @@ interface AlertRow { id?: string; type?: string; severity?: string; title?: stri
 interface UsageSummary { calls?: number; inputTokens?: number; outputTokens?: number; reasoningTokens?: number; cacheReadTokens?: number; cacheWriteTokens?: number; reportedCost?: number; estimatedCost?: number; failures?: number }
 interface Health { status?: string; version?: string; pid?: number; startedAt?: number; home?: string }
 interface Decision { id?: string; chosen_provider?: string; chosen_model?: string; chosen_tier?: string; reason?: string; request_kind?: string; estimated_input_tokens?: number; created_at?: number }
-interface Settings { allowPaid?: boolean; localModel?: string; lmsContextLength?: number; outputReserve?: number; localFallback?: boolean; manualModel?: string; retentionDays?: number; warnThreshold?: number; criticalThreshold?: number; logLevel?: string; logRetentionDays?: number; bugfixRepoPath?: string }
+interface Settings { allowPaid?: boolean; outputReserve?: number; manualModel?: string; retentionDays?: number; warnThreshold?: number; criticalThreshold?: number; logLevel?: string; logRetentionDays?: number; bugfixRepoPath?: string }
 interface UpdateInfo { currentVersion?: string; latestVersion?: string; updateAvailable?: boolean; url?: string; assets?: Array<{ name: string; size: number; url: string }>; error?: string }
 interface DayPoint { day: string; calls: number; tokens: number; cost: number; failures: number }
 
@@ -51,6 +51,8 @@ function fmtDuration(ms?: number | null) { if (!ms || ms < 0) return "—"; if (
 const shortId = (id?: string | null) => id ? id.slice(0, 8) : "—";
 const pillClass = (v?: string | null) => `pill ${(v || "").toLowerCase()}`;
 function parseResult(raw?: string | null): any { if (!raw) return null; try { return JSON.parse(raw); } catch { return raw; } }
+function parsePolicy(raw?: string | null): Record<string, unknown> { if (!raw) return {}; try { const v = JSON.parse(raw); return v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {}; } catch { return {}; } }
+function isFollowupTask(t: Task): boolean { return parsePolicy(t.policy).followup === true; }
 
 function renderResult(raw?: string | null): string {
   const r = parseResult(raw);
@@ -100,7 +102,6 @@ export function App() {
   const [usage, setUsage] = useState<UsageSummary | null>(null);
   const [metrics, setMetrics] = useState<any>(null);
   const [timeseries, setTimeseries] = useState<DayPoint[]>([]);
-  const [loading, setLoading] = useState(false);
 
   const [selectedProjectPath, setSelectedProjectPath] = useState(() => localStorage.getItem("quarterdeck.projectPath") || "");
   const [prompt, setPrompt] = useState("");
@@ -126,7 +127,6 @@ export function App() {
       return;
     }
     refreshInFlight.current = true;
-    if (mountedRef.current) setLoading(true);
     try {
       const [h, p, t, a, u, m, ts] = await Promise.all([
         getJson<Health>("/api/health").catch(e => { const msg = String(e); if (mountedRef.current) { setHealthErr(msg); setRefreshError(`Daemon unreachable: ${msg}`); } return null; }),
@@ -144,7 +144,6 @@ export function App() {
       if (mountedRef.current) setRefreshError(String(e));
     } finally {
       refreshInFlight.current = false;
-      if (mountedRef.current) setLoading(false);
       if (refreshPending.current) {
         refreshPending.current = false;
         setTimeout(() => { void refresh(); }, 0);
@@ -215,13 +214,6 @@ export function App() {
       <main className="main">
         <div className="topbar">
           <div><h1 className="pageTitle">{NAV.find(n=>n.id===page)?.label}</h1><p className="pageSub">{NAV.find(n=>n.id===page)?.sub}</p></div>
-          <div className="topActions">
-            <select value={activeProjectPath} onChange={e => setSelectedProjectPath(e.target.value)} style={{minWidth:260}} aria-label="Project filter">
-              <option value="">All projects (incl. general)</option>
-              {projects.map(p => <option key={p.id} value={p.path}>{p.name}</option>)}
-            </select>
-            <button type="button" className="btn ghost" onClick={refresh} disabled={loading}>{loading ? "Refreshing..." : "Refresh"}</button>
-          </div>
         </div>
 
         {refreshError && (
@@ -232,9 +224,9 @@ export function App() {
 
         {page === "run" && <RunPage projects={projects} selectedProjectPath={activeProjectPath} setSelectedProjectPath={setSelectedProjectPath} model={model} setModel={setModel} prompt={prompt} setPrompt={setPrompt} onRun={onRun} runBusy={runBusy} runMsg={runMsg} tasks={visibleTasks.slice(0,8)} onSelectTask={(id:string)=>{setSelectedTaskId(id); setPage("agents");}} />}
         {page === "projects" && <ProjectsPage projects={projects} refresh={refresh} onSelect={(p:Project)=>{setSelectedProjectPath(p.path); setPage("run");}} />}
-        {page === "agents" && <AgentsPage tasks={visibleTasks} selectedTaskId={selectedTaskId} setSelectedTaskId={setSelectedTaskId} taskDetail={taskDetail} taskTree={taskTree} refresh={refresh} />}
+        {page === "agents" && <AgentsPage tasks={tasks} selectedTaskId={selectedTaskId} setSelectedTaskId={setSelectedTaskId} taskDetail={taskDetail} taskTree={taskTree} refresh={refresh} />}
         {page === "metrics" && <MetricsPage usage={usage} metrics={metrics} timeseries={timeseries} />}
-        {page === "alerts" && <AlertsPage alerts={alerts} />}
+        {page === "alerts" && <AlertsPage alerts={alerts} refresh={refresh} />}
         {page === "logs" && <LogsPage onOpenTask={(id) => { setSelectedTaskId(id); setPage("agents"); }} />}
         {page === "settings" && <SettingsPage health={health} healthErr={healthErr} />}
       </main>
@@ -529,6 +521,8 @@ function TaskTree({nodes, allTasks, depth, selectedTaskId, onSelect}: {nodes: Ta
     <div style={{marginLeft: depth === 0 ? 0 : 18, borderLeft: depth === 0 ? undefined : "1px solid #223055", paddingLeft: depth === 0 ? 0 : 10, display:"flex", flexDirection:"column", gap:8}}>
       {nodes.map(t => {
         const children = allTasks.filter(x => x.parent_task_id === t.id && x.id !== t.id);
+        const followups = children.filter(isFollowupTask);
+        const subagents = children.filter(x => !isFollowupTask(x));
         return (
           <div key={t.id}>
             <button
@@ -541,7 +535,24 @@ function TaskTree({nodes, allTasks, depth, selectedTaskId, onSelect}: {nodes: Ta
               <div className="listTop"><div className="listTitle">{t.title || t.goal || "Untitled"}</div><span className={pillClass(t.status)}>{t.status}</span></div>
               <div className="listMeta hoverOnly">{t.agent || "agent"} · {shortId(t.id)} · {fmtTime(t.updated_at || t.created_at)}</div>
             </button>
-            {children.length > 0 && <div style={{marginTop:8}}><TaskTree nodes={children} allTasks={allTasks} depth={depth+1} selectedTaskId={selectedTaskId} onSelect={onSelect} /></div>}
+            {followups.length > 0 && (
+              <div className="followupList">
+                {followups.map(f => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    className="listItem followupItem"
+                    onClick={()=>f.id && onSelect(f.id)}
+                    style={{cursor:"pointer", borderColor: selectedTaskId===f.id ? "#4b6ab0" : undefined, textAlign:"left", width:"100%"}}
+                    aria-pressed={selectedTaskId===f.id}
+                  >
+                    <div className="listTop"><div className="listTitle">↩ {f.goal || f.title || "Follow-up"}</div><span className="pill followup">follow-up</span></div>
+                    <div className="listMeta">{f.agent || "agent"} · {shortId(f.id)} · {fmtTime(f.updated_at || f.created_at)}</div>
+                  </button>
+                ))}
+              </div>
+            )}
+            {subagents.length > 0 && <div style={{marginTop:8}}><TaskTree nodes={subagents} allTasks={allTasks} depth={depth+1} selectedTaskId={selectedTaskId} onSelect={onSelect} /></div>}
           </div>
         );
       })}
@@ -665,7 +676,7 @@ function AgentsPage({tasks, selectedTaskId, setSelectedTaskId, taskDetail, taskT
                 {taskTree.length <= 1 && <div className="muted">No subtasks.</div>}
                 {taskTree.filter((t:Task)=>t.id !== taskDetail.id).map((t:Task)=>(
                   <button type="button" className="listItem" key={t.id} onClick={()=>setSelectedTaskId(t.id)} style={{cursor:"pointer", textAlign:"left", width:"100%", borderColor: selectedTaskId===t.id ? "#4b6ab0" : undefined}}>
-                    <div className="listTop"><div className="listTitle">{t.title || t.goal}</div><span className={pillClass(t.status)}>{t.status}</span></div>
+                    <div className="listTop"><div className="listTitle">{isFollowupTask(t) ? "↩ " : ""}{t.title || t.goal}</div><div className="split">{isFollowupTask(t) && <span className="pill followup">follow-up</span>}<span className={pillClass(t.status)}>{t.status}</span></div></div>
                     <div className="listMeta hoverOnly">{t.agent || "agent"} · {shortId(t.id)}</div>
                   </button>
                 ))}
@@ -865,14 +876,34 @@ function MetricsPage({usage, metrics, timeseries}: any) {
   );
 }
 
-function AlertsPage({alerts}: any) {
+function AlertsPage({alerts, refresh}: {alerts: AlertRow[]; refresh: ()=>Promise<void>}) {
+  const [busyId, setBusyId] = useState<string>("");
+  const [msg, setMsg] = useState<{kind:"ok"|"error"; text:string}|null>(null);
   const items = (alerts || []).filter((a:AlertRow)=>!a.dismissed_at);
+  async function dismiss(a: AlertRow) {
+    if (!a.id) return;
+    setBusyId(a.id); setMsg(null);
+    try { await postJson(`/api/alerts/${a.id}/dismiss`, {}); await refresh(); } catch (err) { setMsg({kind:"error", text:String(err)}); } finally { setBusyId(""); }
+  }
   return (
     <div className="card">
       <div className="cardHeader"><div><h2 className="cardTitle">Alerts</h2><p className="cardSub">Limits, failures, and important events.</p></div></div>
+      {msg && <div className={`msg ${msg.kind}`}>{msg.text}</div>}
       <div className="list">
         {items.length===0 && <div className="empty">No active alerts.</div>}
-        {items.map((a:AlertRow)=>(<div className="listItem" key={a.id}><div className="listTop"><div className="listTitle">{a.title || a.type || "Alert"}</div><span className={pillClass(a.severity === "critical" ? "failed" : a.severity === "warning" ? "warn" : "ok")}>{a.severity || "info"}</span></div><div className="listMeta">{a.message || "—"}</div><div className="listMeta">{fmtTime(a.created_at)}</div></div>))}
+        {items.map((a:AlertRow)=>(
+          <div className="listItem" key={a.id}>
+            <div className="listTop">
+              <div className="listTitle">{a.title || a.type || "Alert"}</div>
+              <div className="split">
+                <span className={pillClass(a.severity === "critical" ? "failed" : a.severity === "warning" ? "warn" : "ok")}>{a.severity || "info"}</span>
+                <button type="button" className="btn ghost" onClick={()=>dismiss(a)} disabled={busyId === a.id}>{busyId === a.id ? "Dismissing…" : "Dismiss"}</button>
+              </div>
+            </div>
+            <div className="listMeta">{a.message || "—"}</div>
+            <div className="listMeta">{fmtTime(a.created_at)}</div>
+          </div>
+        ))}
       </div>
     </div>
   );
@@ -930,8 +961,7 @@ function SettingsPage({health, healthErr}: any) {
         <div className="card">
           <div className="cardHeader"><div><h2 className="cardTitle">Routing</h2><p className="cardSub">Applies to Quarterdeck routing. Restart/plugin reload may be needed for some values.</p></div></div>
           <form onSubmit={save} className="formGrid">
-            <div><label>Allow paid models</label><select value={settings.allowPaid ? "true" : "false"} onChange={e=>setSettings({...settings, allowPaid: e.target.value==="true"})}><option value="true">Yes (paid after local/free/subscription)</option><option value="false">No</option></select></div>
-            <div className="listMeta" style={{gridColumn:"1/-1"}}>Local LLM (LM Studio/Ollama) is disabled. Only OpenCode providers are used.</div>
+            <div><label>Allow paid models</label><select value={settings.allowPaid ? "true" : "false"} onChange={e=>setSettings({...settings, allowPaid: e.target.value==="true"})}><option value="true">Yes (paid after free/subscription)</option><option value="false">No</option></select></div>
             <div><label>Output reserve (tokens)</label><input type="number" value={settings.outputReserve ?? 4096} onChange={e=>setSettings({...settings, outputReserve: Number(e.target.value)})} /></div>
             <div><label>Manual model pin (optional)</label><input value={settings.manualModel || ""} onChange={e=>setSettings({...settings, manualModel: e.target.value})} placeholder="provider/model" /></div>
             <div><label>Retention days</label><input type="number" value={settings.retentionDays ?? 90} onChange={e=>setSettings({...settings, retentionDays: Number(e.target.value)})} /></div>

@@ -139,3 +139,11 @@ pre { margin:0; white-space:pre-wrap; word-break:break-word; font-family: ui-mon
 .gitLabel { font-size:12px; white-space:nowrap; }
 .wtPath { font-size:11px; color:var(--muted); white-space:nowrap; opacity:0; transition:opacity .15s; }
 .gitTreeRow:hover .wtPath { opacity:1; }
+
+.pill.followup { color:#cfe6ff; border-color:#35508f; background:#182540; }
+.followupList { display:flex; flex-direction:column; gap:8px; margin:8px 0 0 24px; padding-left:10px; border-left:1px dashed #31426f; }
+.followupItem { background:#0e1830; }
+
+/* Keep long text (paths, model ids, goals) from overflowing their boxes. */
+.listTitle, .listMeta, .cardSub, .statMeta, td, .md, .listItem { overflow-wrap:anywhere; min-width:0; }
+.mono { overflow-wrap:anywhere; }
