@@ -197,6 +197,8 @@ export async function handleRequest(
     }
 
     if (pathname === "/api/alerts" && method === "GET") {
+      // Opportunistically evaluate budgets so alerts surface without a manual trigger.
+      try { evaluateBudgets(db); } catch { /* best effort */ }
       const unread = url.searchParams.get("unread") === "1";
       const items = listAlerts(db, unread);
       sendJson(res, 200, { items });

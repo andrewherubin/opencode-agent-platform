@@ -456,7 +456,7 @@ function ProjectsPage({projects, refresh, onSelect}: {projects: Project[]; refre
             <div><h2 className="cardTitle">{detail.project?.name}</h2><p className="cardSub mono">{detail.project?.path}</p></div>
             <div className="split">
               <button className="btn ghost" onClick={scan} disabled={busy}>Scan</button>
-              <button className="btn ghost" onClick={syncGit} disabled={busy}>Sync git</button>
+              <button className="btn ghost" onClick={syncGit} disabled={busy}>Sync & clean worktrees</button>
               <button className="btn primary" onClick={()=>onboard("agent")} disabled={busy}>Onboard with agent</button>
               <button className="btn ghost" onClick={()=>onboard("local")} disabled={busy}>Apply local template</button>
               <button className="btn ghost" onClick={()=>detail.project?.id && remove(detail.project.id)}>Delete</button>
