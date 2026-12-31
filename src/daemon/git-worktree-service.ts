@@ -21,6 +21,7 @@ export interface WorktreeEntry {
   prunable?: boolean;
   taskId?: string;
   active?: boolean;
+  isQuarterdeck?: boolean;
 }
 
 export interface GitHygieneResult {
@@ -226,7 +227,8 @@ function pruneStaleTaskWorktrees(
   for (const entry of listWorktrees(projectPath)) {
     if (entry.isMain || entry.bare || !entry.path) continue;
     const resolved = path.resolve(entry.path);
-    if (path.dirname(resolved) !== worktreeRoot) continue; // not a task worktree
+    // Normalize both paths to handle Git's forward-slash output on Windows.
+    if (path.normalize(path.dirname(resolved)) !== path.normalize(worktreeRoot)) continue; // not a task worktree
     const taskID = path.basename(resolved);
     if (!taskID) continue;
     if (activeTaskIDs.has(taskID)) continue; // still queued/running/waiting/blocked
