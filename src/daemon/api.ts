@@ -48,6 +48,7 @@ import {
 import {
   cancelTask,
   claimTask,
+  dismissTask,
   createTask,
   ensureProject,
   getTask,
@@ -196,6 +197,8 @@ export async function handleRequest(
     }
 
     if (pathname === "/api/alerts" && method === "GET") {
+      // Opportunistically evaluate budgets so alerts surface without a manual trigger.
+      try { evaluateBudgets(db); } catch { /* best effort */ }
       const unread = url.searchParams.get("unread") === "1";
       const items = listAlerts(db, unread);
       sendJson(res, 200, { items });
@@ -694,6 +697,17 @@ export async function handleRequest(
     if (taskCancelMatch && method === "POST") {
       cancelTask(db, taskCancelMatch[1]);
       const task = getTask(db, taskCancelMatch[1]);
+      sendJson(res, 200, { task });
+      return;
+    }
+
+    const taskDismissMatch = pathname.match(/^\/api\/tasks\/([^/]+)\/dismiss$/);
+    if (taskDismissMatch && method === "POST") {
+      const task = dismissTask(db, taskDismissMatch[1]);
+      if (!task) {
+        sendError(res, 404, "not_found", "Task not found");
+        return;
+      }
       sendJson(res, 200, { task });
       return;
     }

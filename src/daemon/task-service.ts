@@ -157,6 +157,15 @@ export function parsePolicy(task: TaskRow): Record<string, unknown> {
   }
 }
 
+export function dismissTask(db: DatabaseSync, id: string): TaskRow | undefined {
+  const task = getTask(db, id);
+  if (!task) return undefined;
+  const policy = { ...parsePolicy(task), dismissed: true, dismissedAt: Date.now() };
+  const now = Date.now();
+  db.prepare("UPDATE tasks SET policy = ?, updated_at = ? WHERE id = ?").run(JSON.stringify(policy), now, id);
+  return getTask(db, id);
+}
+
 /** Tasks created by the OpenCode plugin are tracked only, never executed by the daemon executor. */
 export function isClaimable(task: TaskRow): boolean {
   return parsePolicy(task).origin !== "opencode";
