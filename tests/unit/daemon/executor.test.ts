@@ -78,6 +78,55 @@ describe("executor", () => {
     }
   });
 
+  it("runs follow-up tasks in their parent's worktree and session", async () => {
+    const db = openDatabase(":memory:");
+    const repo = fs.mkdtempSync(path.join(os.tmpdir(), "qd-exec-followup-"));
+    try {
+      execFileSync("git", ["init", "-b", "main"], { cwd: repo, stdio: "ignore" });
+      execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: repo, stdio: "ignore" });
+      execFileSync("git", ["config", "user.name", "Test"], { cwd: repo, stdio: "ignore" });
+      fs.writeFileSync(path.join(repo, "README.md"), "hello\n", "utf8");
+      execFileSync("git", ["add", "README.md"], { cwd: repo, stdio: "ignore" });
+      execFileSync("git", ["commit", "-m", "init"], { cwd: repo, stdio: "ignore" });
+
+      const captured: Array<{ projectPath: string; sessionID?: string; prompt: string }> = [];
+      const runner = async (input: { projectPath: string; sessionID?: string; prompt: string }) => {
+        captured.push({ projectPath: input.projectPath, sessionID: input.sessionID, prompt: input.prompt });
+        return { code: 0, stdout: "", stderr: "", timedOut: false };
+      };
+
+      // Run the parent task to completion so its worktree exists.
+      const parent = createTask(db, { goal: "initial work", projectPath: repo, agent: "coder" });
+      const executor = new Executor(db, { runner });
+      await executor.tick();
+      await executor.waitForIdle();
+      expect(getTask(db, parent.id)?.status).toBe("completed");
+
+      const parentWorktree = path.join(repo, ".quarterdeck", "worktrees", parent.id);
+
+      // Queue a follow-up that should continue the parent's session/worktree.
+      const followup = createTask(db, {
+        goal: "follow-up message",
+        projectPath: repo,
+        agent: "coder",
+        parentTaskID: parent.id,
+        policy: { sessionID: parent.id, followup: true },
+      });
+      await executor.tick();
+      await executor.waitForIdle();
+
+      expect(getTask(db, followup.id)?.status).toBe("completed");
+      expect(captured).toHaveLength(2);
+      const followupRun = captured[1];
+      expect(followupRun.projectPath).toBe(parentWorktree);
+      expect(followupRun.sessionID).toBe(`ses${parent.id}`);
+      expect(followupRun.prompt).toBe("follow-up message\n");
+      expect(followupRun.prompt).not.toContain("Open a pull request");
+    } finally {
+      fs.rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
   it("launches all ready tasks rather than blocking on the first", async () => {
     const db = openDatabase(":memory:");
     const generalWorkspace = fs.mkdtempSync(path.join(os.tmpdir(), "quarterdeck-conc-"));
