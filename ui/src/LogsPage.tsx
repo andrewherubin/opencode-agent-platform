@@ -128,12 +128,19 @@ export function LogsPage({ onOpenTask }: { onOpenTask: (taskId: string) => void 
 
   const inFlight = useRef(false);
 
+  // Debounce free-text filters so typing doesn't fire a request per keystroke.
+  // Level / time-window changes stay immediate via their direct deps below.
+  const [debouncedQ, setDebouncedQ] = useState(q);
+  const [debouncedScope, setDebouncedScope] = useState(scope);
+  useEffect(() => { const id = setTimeout(() => setDebouncedQ(q), 300); return () => clearTimeout(id); }, [q]);
+  useEffect(() => { const id = setTimeout(() => setDebouncedScope(scope), 300); return () => clearTimeout(id); }, [scope]);
+
   const loadLogs = useCallback(async () => {
     if (inFlight.current) return;
     inFlight.current = true;
     setLoading(true);
     try {
-      const params = filterParams({ level, sinceWindow, scope, q, limit: 300 });
+      const params = filterParams({ level, sinceWindow, scope: debouncedScope, q: debouncedQ, limit: 300 });
       const data = await getJson<LogsResponse>(`/api/logs?${params.toString()}`);
       setRecords(data.items || []);
       setMeta({ dir: data.dir, level: data.level, retentionDays: data.retentionDays });
@@ -144,7 +151,7 @@ export function LogsPage({ onOpenTask }: { onOpenTask: (taskId: string) => void 
       inFlight.current = false;
       setLoading(false);
     }
-  }, [level, sinceWindow, scope, q]);
+  }, [level, sinceWindow, debouncedScope, debouncedQ]);
 
   const loadDiagnostics = useCallback(async () => {
     try {
