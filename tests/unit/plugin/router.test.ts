@@ -508,6 +508,28 @@ describe("SmartRouter retry fallback and durable cooldowns", () => {
     expect(host.hasLog(/model=opencode-go\/kimi-k3\.2-flash tier=subscription:opencode-go/)).toBe(true);
   });
 
+  it("routes a fresh request to a paid model when free and subscription tiers are exhausted", async () => {
+    // Regression for "free usage limit reached": with the shared free bucket and the subscriber
+    // allowance both cooling, a new prompt (not a retry) must switch to a paid model rather than
+    // reject or hang.
+    const { host, router } = setup();
+    const state = cooldownState({
+      "model:mockfree/alpha": { until: NOW + 3600_000 },
+      "model:mockfree/beta": { until: NOW + 3600_000 },
+      "model:mockfree/gamma": { until: NOW + 3600_000 },
+      "model:mockfree/acme/omega": { until: NOW + 3600_000 },
+      "provider:mockfree": { until: NOW + 3600_000 },
+      "openrouter:free": { until: NOW + 3600_000 },
+      "model:openrouter/z-ai/glm-5.3:free": { until: NOW + 3600_000 },
+      "provider:opencode-go": { until: NOW + 3600_000 },
+    });
+    host.storage.set(STORAGE_KEY, state);
+    await router.init();
+    await sendPrompt(router, host, "s1", "m1", "Fix the TypeScript build error in src/app.ts");
+    expect(host.switches.at(-1)).toMatchObject({ providerID: "openrouter", id: "anthropic/claude-sonnet-4.5" });
+    expect(host.hasLog(/tier=paid/)).toBe(true);
+  });
+
   it("keeps cooldowns across router instances and prefers healthy models on the next process", async () => {
     const first = setup();
     first.host.addSession("s1", { providerID: "mockfree", id: "alpha" }, { agent: "build" });
