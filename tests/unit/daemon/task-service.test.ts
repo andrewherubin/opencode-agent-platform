@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { openDatabase } from "../../../src/daemon/db.js";
 import {
   cancelTask,
+  canonicalizeProjectPath,
   createTask,
   ensureProject,
   handoff,
@@ -26,6 +27,35 @@ describe("task service", () => {
     const task = handoff(db, { projectPath: "/tmp/proj2", goal: "handoff goal" });
     expect(task.status).toBe("queued");
     expect(task.agent).toBe("quick");
+  });
+
+  it("folds task worktree paths under their parent project", () => {
+    const db = openDatabase(":memory:");
+    const parent = ensureProject(db, "/tmp/proj", "proj");
+    const folded = ensureProject(db, "/tmp/proj/.quarterdeck/worktrees/abc-123");
+    expect(folded.id).toBe(parent.id);
+    expect(folded.path).toBe("/tmp/proj");
+
+    const win = "C:\\repos\\acme\\.quarterdeck\\worktrees\\def-456";
+    const winFolded = ensureProject(db, win);
+    expect(winFolded.path).toBe("C:\\repos\\acme");
+  });
+
+  it("assigns worktree-delegated tasks to the parent project", () => {
+    const db = openDatabase(":memory:");
+    const parent = ensureProject(db, "/tmp/proj");
+    const task = createTask(db, {
+      projectPath: "/tmp/proj/.quarterdeck/worktrees/abc-123",
+      goal: "child work",
+    });
+    expect(task.project_id).toBe(parent.id);
+  });
+
+  it("canonicalizeProjectPath leaves non-worktree paths unchanged", () => {
+    expect(canonicalizeProjectPath("/tmp/other")).toBe("/tmp/other");
+    expect(canonicalizeProjectPath("/")).toBe("/");
+    expect(canonicalizeProjectPath("")).toBe("");
+    expect(canonicalizeProjectPath("/tmp/x/.quarterdeck")).toBe("/tmp/x/.quarterdeck");
   });
 
   it("creates a general task without a project", () => {

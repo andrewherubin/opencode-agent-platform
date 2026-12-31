@@ -32,17 +32,36 @@ export interface TaskRow {
   updated_at: number;
 }
 
+const WORKTREE_MARKER = "/.quarterdeck/worktrees/";
+
+/**
+ * Worktrees created by the daemon executor live under
+ * `<project>/.quarterdeck/worktrees/<taskID>`. Tasks delegated from inside one
+ * of those worktrees pass the worktree directory as their project path, which
+ * used to register each worktree as its own project. Fold such paths back to
+ * the owning project root so worktrees stay under their parent project.
+ */
+export function canonicalizeProjectPath(projectPath: string): string {
+  const normalized = projectPath.replace(/\\/g, "/");
+  const idx = normalized.lastIndexOf(WORKTREE_MARKER);
+  // idx <= 0 means no marker (or the marker is at the very start), so there is
+  // no owning project directory to fold into.
+  if (idx <= 0) return projectPath;
+  return projectPath.slice(0, idx);
+}
+
 export function ensureProject(db: DatabaseSync, projectPath: string, name?: string): ProjectRow {
+  const canonicalPath = canonicalizeProjectPath(projectPath);
   const existing = db
     .prepare("SELECT * FROM projects WHERE path = ?")
-    .get(projectPath) as unknown as ProjectRow | undefined;
+    .get(canonicalPath) as unknown as ProjectRow | undefined;
   if (existing) return existing;
   const now = Date.now();
   const id = randomUUID();
   db.prepare(
     `INSERT INTO projects (id, name, path, settings, created_at, updated_at)
      VALUES (?, ?, ?, '{}', ?, ?)`,
-  ).run(id, name ?? projectPath.split(/[\\/]/).pop() ?? "project", projectPath, now, now);
+  ).run(id, name ?? canonicalPath.split(/[\\/]/).pop() ?? "project", canonicalPath, now, now);
   return db.prepare("SELECT * FROM projects WHERE id = ?").get(id) as unknown as ProjectRow;
 }
 
