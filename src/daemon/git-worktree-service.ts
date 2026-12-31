@@ -213,16 +213,9 @@ function activeTaskIDsForProject(db: DatabaseSync, projectPath: string): Set<str
   }
 }
 
-function worktreeHasChanges(worktreePath: string): boolean {
-  const status = git(worktreePath, ["status", "--porcelain"]);
-  if (!status.ok) return false;
-  return status.output.split(/\r?\n/).filter(Boolean).length > 0;
-}
-
 function pruneStaleTaskWorktrees(
   projectPath: string,
   activeTaskIDs: ReadonlySet<string>,
-  mergedBranches: ReadonlySet<string>,
 ): { pruned: string[]; branches: string[]; skipped: Array<{ path: string; reason: string }> } {
   const pruned: string[] = [];
   const branches: string[] = [];
@@ -235,16 +228,13 @@ function pruneStaleTaskWorktrees(
     if (path.dirname(resolved) !== worktreeRoot) continue; // not a task worktree
     const taskID = path.basename(resolved);
     if (!taskID) continue;
-    if (activeTaskIDs.has(taskID)) continue; // still queued/running/blocked
+    if (activeTaskIDs.has(taskID)) continue; // still queued/running/waiting/blocked
 
-    // Only remove safe-to-lose worktrees: merged work, or a worktree with no
-    // local changes. Preserve unmerged work that still has uncommitted edits.
-    const branchMerged = entry.branch ? mergedBranches.has(entry.branch) : false;
-    if (!branchMerged && worktreeHasChanges(resolved)) {
-      skipped.push({ path: resolved, reason: "unmerged work with local changes" });
-      continue;
-    }
-
+    // The task is finished (completed/failed/cancelled) or no longer tracked,
+    // so its worktree is stale. Force-remove it even when it has uncommitted
+    // edits: committed work stays on the branch, and leftover edits belong to
+    // a task that already ended. Leaving these behind was causing stale
+    // worktrees to accumulate and could never be cleared from the UI.
     const remove = git(projectPath, ["worktree", "remove", "--force", resolved]);
     if (remove.ok) {
       pruned.push(resolved);
@@ -367,7 +357,7 @@ export function syncProjectGit(projectPath: string, db?: DatabaseSync): GitHygie
   // deleted below (a branch checked out in a stale worktree otherwise pins it).
   if (db) {
     const activeIDs = activeTaskIDsForProject(db, projectPath);
-    const prune = pruneStaleTaskWorktrees(projectPath, activeIDs, new Set(merged));
+    const prune = pruneStaleTaskWorktrees(projectPath, activeIDs);
     result.prunedWorktrees = prune.pruned;
     result.prunedWorktreeBranches = prune.branches;
     result.worktreePruneSkipped = prune.skipped;

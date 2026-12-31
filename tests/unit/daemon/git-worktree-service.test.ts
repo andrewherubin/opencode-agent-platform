@@ -175,6 +175,27 @@ describe("git-worktree-service", () => {
     expect(listWorktrees(repo).some((w) => w.branch?.startsWith("task/"))).toBe(false);
   });
 
+  it("prunes a finished task worktree even with unmerged commits and uncommitted changes", { timeout: 30000 }, () => {
+    const db = openDatabase(":memory:");
+    const repo = makeRepo();
+    const task = createTask(db, { projectPath: repo, goal: "prune dirty worktree" });
+
+    const info = createTaskWorktree(repo, task.id, task.title);
+
+    // Diverged task branch (committed work not merged into main) plus leftover
+    // uncommitted changes — the state failed/timed-out tasks leave behind.
+    fs.writeFileSync(path.join(info.worktreePath, "committed.txt"), "committed\n", "utf8");
+    git(info.worktreePath, ["add", "committed.txt"]);
+    git(info.worktreePath, ["commit", "-m", "task work"]);
+    fs.writeFileSync(path.join(info.worktreePath, "in-progress.txt"), "uncommitted\n", "utf8");
+
+    updateTaskStatus(db, task.id, "failed");
+    const result = syncProjectGit(repo, db);
+    expect(result.prunedWorktrees).toHaveLength(1);
+    expect(fs.existsSync(info.worktreePath)).toBe(false);
+    expect(listWorktrees(repo).some((w) => w.branch?.startsWith("task/"))).toBe(false);
+  });
+
   it("does not fast-forward a dirty default branch", { timeout: 30000 }, () => {
     const { repo, other } = makeRepoWithOrigin();
 
