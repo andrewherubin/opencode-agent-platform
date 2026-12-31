@@ -38,6 +38,7 @@ export interface GitHygieneResult {
   prunedRemotes?: boolean;
   fastForwarded?: boolean;
   fastForwardSkipped?: string;
+  recentered?: boolean;
   mergedLocalBranchesDeleted: string[];
   mergedLocalBranchDeleteSkipped: Array<{ branch: string; reason: string }>;
   prunedWorktrees: string[];
@@ -320,13 +321,32 @@ export function syncProjectGit(projectPath: string, db?: DatabaseSync): GitHygie
     Object.assign(result, computeAheadBehind(projectPath, defaultBranch, result.remoteDefaultRef));
   }
 
+  // Recenter main worktree to default branch if it's on a different branch.
+  // This ensures the main worktree always stays on the base branch and agents
+  // working in isolated worktrees never leave the main worktree on a feature branch.
+  if (origin && branch && branch !== defaultBranch) {
+    // Only recenter if the working tree is clean (safe checkout).
+    if (!result.dirty) {
+      const checkout = git(projectPath, ["checkout", defaultBranch]);
+      if (checkout.ok) {
+        result.currentBranch = defaultBranch;
+        result.recentered = true;
+      } else {
+        result.warnings.push(`Recenter to '${defaultBranch}' failed: ${checkout.output}`);
+      }
+    } else {
+      result.warnings.push(`Working tree is dirty; skipped recenter to '${defaultBranch}'.`);
+    }
+  }
+
   // Fast-forward local default branch only when safe.
   const remoteRef = `origin/${defaultBranch}`;
   const hasRemoteDefault = origin && git(projectPath, ["rev-parse", "--verify", remoteRef]).ok;
+  const currentBranchAfterRecenter = result.currentBranch ?? currentBranch(projectPath);
   if (!hasRemoteDefault) {
     result.fastForwardSkipped = origin ? `Remote default ref ${remoteRef} not found.` : "No origin remote.";
-  } else if (branch !== defaultBranch) {
-    result.fastForwardSkipped = `Current branch is '${branch ?? "(unknown)"}', not '${defaultBranch}'; skipped fast-forward.`;
+  } else if (currentBranchAfterRecenter !== defaultBranch) {
+    result.fastForwardSkipped = `Current branch is '${currentBranchAfterRecenter ?? "(unknown)"}', not '${defaultBranch}'; skipped fast-forward.`;
   } else if (result.dirty) {
     result.fastForwardSkipped = "Working tree is dirty; skipped fast-forward.";
   } else if ((result.ahead ?? 0) > 0 && (result.behind ?? 0) > 0) {

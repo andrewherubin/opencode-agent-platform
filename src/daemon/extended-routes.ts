@@ -107,7 +107,7 @@ export async function handleExtendedRoutes(
       project: { id: project.id, name: project.name, path: project.path },
       result: syncProjectGit(project.path, db),
     }));
-    sendJson(res, 200, { ok: true, items });
+    sendJson(res, 200, { ok: true, items, details: items });
     return true;
   }
 
