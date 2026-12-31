@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { marked } from "marked";
 import { LogsPage } from "./LogsPage";
 import { GitTree } from "./GitTree";
@@ -56,6 +56,12 @@ const pillClass = (v?: string | null) => `pill ${(v || "").toLowerCase()}`;
 function parseResult(raw?: string | null): any { if (!raw) return null; try { return JSON.parse(raw); } catch { return raw; } }
 function parsePolicy(raw?: string | null): Record<string, unknown> { if (!raw) return {}; try { const v = JSON.parse(raw); return v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {}; } catch { return {}; } }
 function isFollowupTask(t: Task): boolean { return parsePolicy(t.policy).followup === true; }
+
+// Cheap deep-equality for JSON payloads so no-op refreshes skip state updates.
+function sameJson(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  try { return JSON.stringify(a) === JSON.stringify(b); } catch { return false; }
+}
 
 function renderResult(raw?: string | null): string {
   const r = parseResult(raw);
@@ -124,6 +130,37 @@ export function App() {
   const selectedProject = useMemo(() => projects.find(p => p.path === selectedProjectPath) || null, [projects, selectedProjectPath]);
   const activeProjectPath = selectedProject?.path || "";
 
+  // Mirror of the selected task id so in-flight detail fetches can be discarded
+  // when the user switches tasks quickly.
+  const selectedTaskIdRef = useRef(selectedTaskId);
+  selectedTaskIdRef.current = selectedTaskId;
+
+  const loadTaskDetail = useCallback(async () => {
+    const id = selectedTaskIdRef.current;
+    if (!id) { setTaskDetail(null); setTaskTree([]); return; }
+    try {
+      const [d, tr] = await Promise.all([
+        getJson<{task: Task}>(`/api/tasks/${id}`),
+        getJson<{items: Task[]}>(`/api/tasks/${id}/tree`).catch(() => ({items: []})),
+      ]);
+      if (selectedTaskIdRef.current !== id) return;
+      setTaskDetail(d.task);
+      setTaskTree(tr.items || []);
+    } catch {
+      if (selectedTaskIdRef.current !== id) return;
+      setTaskDetail(null);
+      setTaskTree([]);
+    }
+  }, []);
+
+  // A primitive "cursor" that only changes when the selected task's status or
+  // updated_at actually changes (the tasks list is stable across no-op refreshes).
+  const selectedTaskSig = useMemo(() => {
+    if (!selectedTaskId) return "";
+    const t = tasks.find(x => x.id === selectedTaskId);
+    return `${selectedTaskId}|${t?.status ?? ""}|${t?.updated_at ?? ""}`;
+  }, [selectedTaskId, tasks]);
+
   const refresh = useCallback(async () => {
     if (refreshInFlight.current) {
       refreshPending.current = true;
@@ -141,8 +178,13 @@ export function App() {
         getJson<{days: DayPoint[]}>("/api/metrics/timeseries?days=7").catch(() => ({days: []})),
       ]);
       if (!mountedRef.current) return;
-      if (h) { setHealth(h); setHealthErr(""); setRefreshError(""); }
-      setProjects(p.items || []); setTasks(t.items || []); setAlerts(a.items || []); setUsage(u.summary || null); setMetrics(m); setTimeseries(ts.days || []);
+      if (h) { setHealth(prev => sameJson(prev, h) ? prev : h); setHealthErr(""); setRefreshError(""); }
+      setProjects(prev => sameJson(prev, p.items || []) ? prev : p.items || []);
+      setTasks(prev => sameJson(prev, t.items || []) ? prev : t.items || []);
+      setAlerts(prev => sameJson(prev, a.items || []) ? prev : a.items || []);
+      setUsage(prev => sameJson(prev, u.summary || null) ? prev : u.summary || null);
+      setMetrics((prev: any) => sameJson(prev, m) ? prev : m);
+      setTimeseries(prev => sameJson(prev, ts.days || []) ? prev : ts.days || []);
     } catch (e) {
       if (mountedRef.current) setRefreshError(String(e));
     } finally {
@@ -158,20 +200,17 @@ export function App() {
   useEffect(() => { localStorage.setItem("quarterdeck.projectPath", selectedProjectPath); }, [selectedProjectPath]);
   useEffect(() => {
     if (!selectedTaskId) { setTaskDetail(null); setTaskTree([]); return; }
-    let cancelled = false;
-    (async () => {
-      try {
-        const [d, tr] = await Promise.all([
-          getJson<{task: Task}>(`/api/tasks/${selectedTaskId}`),
-          getJson<{items: Task[]}>(`/api/tasks/${selectedTaskId}/tree`).catch(() => ({items: []})),
-        ]);
-        if (!cancelled) { setTaskDetail(d.task); setTaskTree(tr.items || []); }
-      } catch { if (!cancelled) { setTaskDetail(null); setTaskTree([]); } }
-    })();
-    return () => { cancelled = true; };
-  }, [selectedTaskId, tasks]);
+    // Fetch detail/tree on selection or on a status/update change, then poll
+    // while the selected task is still active. Settled tasks are fetched once.
+    void loadTaskDetail();
+    const t = tasks.find(x => x.id === selectedTaskId);
+    const active = t?.status === "running" || t?.status === "queued";
+    if (!active) return;
+    const id = setInterval(() => { void loadTaskDetail(); }, 5000);
+    return () => clearInterval(id);
+  }, [selectedTaskSig, loadTaskDetail]);
 
-  async function onRun(e: React.FormEvent) {
+  const onRun = useCallback(async (e: React.FormEvent) => {
     e.preventDefault(); setRunMsg(null);
     if (!prompt.trim()) { setRunMsg({ kind: "error", text: "Enter a goal for the agent." }); return; }
     setRunBusy(true);
@@ -181,13 +220,17 @@ export function App() {
       setPrompt(""); setSelectedTaskId(res.task?.id || ""); setPage("agents");
       await refresh();
     } catch (err) { setRunMsg({ kind: "error", text: String(err) }); } finally { setRunBusy(false); }
-  }
+  }, [prompt, model, activeProjectPath, refresh]);
+
+  const openTask = useCallback((id: string) => { setSelectedTaskId(id); setPage("agents"); }, []);
+  const selectProjectForRun = useCallback((p: Project) => { setSelectedProjectPath(p.path); setPage("run"); }, []);
 
   const visibleTasks = useMemo(() => {
     const list = selectedProject ? tasks.filter(t => t.project_id === selectedProject.id) : tasks;
     return [...list].sort((a,b) => (b.updated_at || b.created_at || 0) - (a.updated_at || a.created_at || 0));
   }, [tasks, selectedProject]);
 
+  const recentTasks = useMemo(() => visibleTasks.slice(0, 8), [visibleTasks]);
   const runningCount = tasks.filter(t => t.status === "running").length;
   const queuedCount = tasks.filter(t => t.status === "queued").length;
 
@@ -226,12 +269,12 @@ export function App() {
         )}
 
         <div className="pageBody">
-          {page === "run" && <RunPage projects={projects} selectedProjectPath={activeProjectPath} setSelectedProjectPath={setSelectedProjectPath} model={model} setModel={setModel} prompt={prompt} setPrompt={setPrompt} onRun={onRun} runBusy={runBusy} runMsg={runMsg} tasks={visibleTasks.slice(0,8)} onSelectTask={(id:string)=>{setSelectedTaskId(id); setPage("agents");}} />}
-          {page === "projects" && <ProjectsPage projects={projects} refresh={refresh} onSelect={(p:Project)=>{setSelectedProjectPath(p.path); setPage("run");}} />}
-          {page === "agents" && <AgentsPage tasks={tasks} projects={projects} selectedTaskId={selectedTaskId} setSelectedTaskId={setSelectedTaskId} taskDetail={taskDetail} taskTree={taskTree} refresh={refresh} />}
+          {page === "run" && <RunPage projects={projects} selectedProjectPath={activeProjectPath} setSelectedProjectPath={setSelectedProjectPath} model={model} setModel={setModel} prompt={prompt} setPrompt={setPrompt} onRun={onRun} runBusy={runBusy} runMsg={runMsg} tasks={recentTasks} onSelectTask={openTask} />}
+          {page === "projects" && <ProjectsPage projects={projects} refresh={refresh} onSelect={selectProjectForRun} />}
+          {page === "agents" && <AgentsPage tasks={tasks} projects={projects} selectedTaskId={selectedTaskId} setSelectedTaskId={setSelectedTaskId} taskDetail={taskDetail} taskTree={taskTree} refresh={refresh} reloadDetail={loadTaskDetail} />}
           {page === "metrics" && <MetricsPage usage={usage} metrics={metrics} timeseries={timeseries} />}
           {page === "alerts" && <AlertsPage alerts={alerts} refresh={refresh} />}
-          {page === "logs" && <LogsPage onOpenTask={(id) => { setSelectedTaskId(id); setPage("agents"); }} />}
+          {page === "logs" && <LogsPage onOpenTask={openTask} />}
           {page === "settings" && <SettingsPage health={health} healthErr={healthErr} />}
         </div>
       </main>
@@ -239,7 +282,7 @@ export function App() {
   );
 }
 
-function RunPage(props: any) {
+const RunPage = memo(function RunPage(props: any) {
   const { projects, selectedProjectPath, setSelectedProjectPath, model, setModel, prompt, setPrompt, onRun, runBusy, runMsg, tasks, onSelectTask } = props;
   return (
     <div className="grid two">
@@ -267,9 +310,9 @@ function RunPage(props: any) {
       </div>
     </div>
   );
-}
+});
 
-function ProjectsPage({projects, refresh, onSelect}: {projects: Project[]; refresh: ()=>Promise<void>; onSelect: (p:Project)=>void}) {
+const ProjectsPage = memo(function ProjectsPage({projects, refresh, onSelect}: {projects: Project[]; refresh: ()=>Promise<void>; onSelect: (p:Project)=>void}) {
   const [detailId, setDetailId] = useState<string>("");
   const [detail, setDetail] = useState<ProjectDetail | null>(null);
   const [msg, setMsg] = useState<{kind:"ok"|"error"; text:string}|null>(null);
@@ -561,10 +604,10 @@ function ProjectsPage({projects, refresh, onSelect}: {projects: Project[]; refre
       )}
     </div>
   );
-}
+});
 
 
-function AgentsPage({tasks, projects, selectedTaskId, setSelectedTaskId, taskDetail, taskTree, refresh}: any) {
+const AgentsPage = memo(function AgentsPage({tasks, projects, selectedTaskId, setSelectedTaskId, taskDetail, taskTree, refresh, reloadDetail}: any) {
   const [events, setEvents] = useState<any[]>([]);
   const [cancelBusy, setCancelBusy] = useState(false);
   const [cancelMsg, setCancelMsg] = useState<{kind:"ok"|"error"; text:string} | null>(null);
@@ -584,14 +627,14 @@ function AgentsPage({tasks, projects, selectedTaskId, setSelectedTaskId, taskDet
     const id = setInterval(load, 2000);
     return () => { cancelled = true; clearInterval(id); };
   }, [selectedTaskId]);
-  const progress = events.filter(e => e.type === "task.progress").map(e => { try { return { ts: e.created_at, ...JSON.parse(e.data || "{}") }; } catch { return { ts: e.created_at, kind: "event" }; } });
+  const progress = useMemo(() => events.filter(e => e.type === "task.progress").map(e => { try { return { ts: e.created_at, ...JSON.parse(e.data || "{}") }; } catch { return { ts: e.created_at, kind: "event" }; } }), [events]);
   const isActive = taskDetail && (taskDetail.status === "running" || taskDetail.status === "queued");
   const canCancel = taskDetail && (taskDetail.status === "queued" || taskDetail.status === "running");
 
   async function cancelSelected() {
     if (!taskDetail?.id) return;
     setCancelBusy(true); setCancelMsg(null);
-    try { await postJson(`/api/tasks/${taskDetail.id}/cancel`, {}); setCancelMsg({ kind: "ok", text: "Cancel requested." }); await refresh(); }
+    try { await postJson(`/api/tasks/${taskDetail.id}/cancel`, {}); setCancelMsg({ kind: "ok", text: "Cancel requested." }); await refresh(); reloadDetail?.(); }
     catch (err) { setCancelMsg({ kind: "error", text: `Cancel failed: ${String(err)}` }); }
     finally { setCancelBusy(false); }
   }
@@ -609,7 +652,7 @@ function AgentsPage({tasks, projects, selectedTaskId, setSelectedTaskId, taskDet
     e.preventDefault();
     if (!taskDetail?.id || !followup.trim()) return;
     setFollowupBusy(true); setFollowupMsg(null);
-    try { await postJson(`/api/tasks/${taskDetail.id}/followup`, { prompt: followup.trim() }); setFollowupMsg({ kind: "ok", text: "Follow-up queued." }); setFollowup(""); await refresh(); }
+    try { await postJson(`/api/tasks/${taskDetail.id}/followup`, { prompt: followup.trim() }); setFollowupMsg({ kind: "ok", text: "Follow-up queued." }); setFollowup(""); await refresh(); reloadDetail?.(); }
     catch (err) { setFollowupMsg({ kind: "error", text: String(err) }); }
     finally { setFollowupBusy(false); }
   }
@@ -631,8 +674,8 @@ function AgentsPage({tasks, projects, selectedTaskId, setSelectedTaskId, taskDet
   const groups = Array.from(byProject.entries()).sort((a,b) => (a[0] === "__general__" ? 1 : b[0] === "__general__" ? -1 : projectName(a[0]).localeCompare(projectName(b[0]))));
 
   // high-level "what it's doing" = latest text/reasoning progress, else result
-  const latestText = [...progress].reverse().find((p:any) => (p.kind === "text" || p.kind === "reasoning") && p.text)?.text;
-  const workingOn = latestText ? String(latestText).slice(0, 4000) : (taskDetail?.result ? renderResult(taskDetail.result) : "");
+  const latestText = useMemo(() => [...progress].reverse().find((p:any) => (p.kind === "text" || p.kind === "reasoning") && p.text)?.text, [progress]);
+  const workingOn = useMemo(() => latestText ? String(latestText).slice(0, 4000) : (taskDetail?.result ? renderResult(taskDetail.result) : ""), [latestText, taskDetail?.result]);
 
   function AgentCard({t, depth}:{t:Task; depth:number}) {
     const kids = (tasks as Task[]).filter(x => x.parent_task_id === t.id && x.id !== t.id && !isFollowupTask(x) && (showAll || (!isDismissed(x) && (isRecentOrActive(x) || t.status === "running" || t.status === "queued"))));
@@ -724,7 +767,7 @@ function AgentsPage({tasks, projects, selectedTaskId, setSelectedTaskId, taskDet
       </div>
     </div>
   );
-}
+});
 
 function Markdown({ text }: { text: string }) {
   const ref = useRef<HTMLDivElement | null>(null);
@@ -748,7 +791,12 @@ function Markdown({ text }: { text: string }) {
   return <div className="md" ref={ref} dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
+let gradientSeq = 0;
+
 function LineChart({points, valueKey, label}: {points: DayPoint[]; valueKey: keyof DayPoint; label: string}) {
+  const gradIdRef = useRef<string>("");
+  if (!gradIdRef.current) gradIdRef.current = `grad-${++gradientSeq}`;
+  const gradId = gradIdRef.current;
   if (points.length === 0) return <div className="empty">No data yet.</div>;
   const w = 520, h = 140, pad = 16;
   const vals = points.map(p => Number(p[valueKey] || 0));
@@ -761,8 +809,8 @@ function LineChart({points, valueKey, label}: {points: DayPoint[]; valueKey: key
     <div>
       <div className="statLabel" style={{marginBottom:6}}>{label} <span className="muted">(max {fmtNum(max)})</span></div>
       <svg viewBox={`0 0 ${w} ${h}`} width="100%" height="160" preserveAspectRatio="none">
-        <defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#6ea8ff" stopOpacity="0.45"/><stop offset="100%" stopColor="#6ea8ff" stopOpacity="0.02"/></linearGradient></defs>
-        <path d={area} fill="url(#g)" />
+        <defs><linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#6ea8ff" stopOpacity="0.45"/><stop offset="100%" stopColor="#6ea8ff" stopOpacity="0.02"/></linearGradient></defs>
+        <path d={area} fill={`url(#${gradId})`} />
         <path d={path} fill="none" stroke="#6ea8ff" strokeWidth="2" />
         {coords.map(([x,y], i) => <circle key={i} cx={x} cy={y} r="2.5" fill="#9cc4ff" />)}
       </svg>
@@ -773,7 +821,7 @@ function LineChart({points, valueKey, label}: {points: DayPoint[]; valueKey: key
   );
 }
 
-function MetricsPage({usage, metrics, timeseries}: any) {
+const MetricsPage = memo(function MetricsPage({usage, metrics, timeseries}: any) {
   const overview = metrics?.overview || {};
   const byCategory = (metrics?.byCategory || []) as any[];
   const byTier = (metrics?.byTier || []) as any[];
@@ -895,9 +943,9 @@ function MetricsPage({usage, metrics, timeseries}: any) {
       </div>
     </div>
   );
-}
+});
 
-function AlertsPage({alerts, refresh}: {alerts: AlertRow[]; refresh: ()=>Promise<void>}) {
+const AlertsPage = memo(function AlertsPage({alerts, refresh}: {alerts: AlertRow[]; refresh: ()=>Promise<void>}) {
   const [busyId, setBusyId] = useState<string>("");
   const [msg, setMsg] = useState<{kind:"ok"|"error"; text:string}|null>(null);
   const items = (alerts || []).filter((a:AlertRow)=>!a.dismissed_at);
@@ -928,9 +976,9 @@ function AlertsPage({alerts, refresh}: {alerts: AlertRow[]; refresh: ()=>Promise
       </div>
     </div>
   );
-}
+});
 
-function SettingsPage({health, healthErr}: any) {
+const SettingsPage = memo(function SettingsPage({health, healthErr}: any) {
   const [settings, setSettings] = useState<Settings>({});
   const [msg, setMsg] = useState<{kind:"ok"|"error"; text:string}|null>(null);
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
@@ -1021,4 +1069,4 @@ function SettingsPage({health, healthErr}: any) {
       </div>
     </div>
   );
-}
+});
