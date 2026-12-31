@@ -131,6 +131,38 @@ describe("platform tool input schemas", () => {
     expect(decodeFinish({ taskID: "t1" })).toEqual({ taskID: "t1", status: undefined });
     expect(decodeFinish({})).toEqual({ status: undefined });
   });
+
+  it("tolerates empty objects for FinishInput", () => {
+    const { tools } = register();
+    const finish = tools.get("platform_finish")!;
+    const decodeFinish = Schema.decodeUnknownSync(finish.input as never);
+
+    // Empty object should decode successfully with all fields undefined
+    const result = decodeFinish({});
+    expect(result).toEqual({ status: undefined, taskID: undefined, summary: undefined });
+  });
+
+  it("accepts partial inputs for FinishInput", () => {
+    const { tools } = register();
+    const finish = tools.get("platform_finish")!;
+    const decodeFinish = Schema.decodeUnknownSync(finish.input as never);
+
+    // Only taskID
+    expect(decodeFinish({ taskID: "t1" })).toEqual({ taskID: "t1", status: undefined, summary: undefined });
+
+    // Only status
+    expect(decodeFinish({ status: "completed" })).toEqual({ status: "completed", taskID: undefined, summary: undefined });
+
+    // Only summary
+    expect(decodeFinish({ summary: "done" })).toEqual({ summary: "done", status: undefined, taskID: undefined });
+
+    // taskID and summary without status
+    expect(decodeFinish({ taskID: "t1", summary: "done" })).toEqual({
+      taskID: "t1",
+      summary: "done",
+      status: undefined,
+    });
+  });
 });
 
 describe("platform_finish", () => {
