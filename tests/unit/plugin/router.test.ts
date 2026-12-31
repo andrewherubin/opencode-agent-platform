@@ -305,6 +305,46 @@ describe("SmartRouter session stickiness", () => {
   });
 });
 
+describe("SmartRouter stickiness rebalance to recovered free models", () => {
+  it("returns to a free model after cooldowns expire instead of staying locked on a subscription model", async () => {
+    const host = new FakeHost();
+    // Cool every free candidate so the first context routes to the subscription model.
+    host.storage.set(
+      STORAGE_KEY,
+      cooldownState({
+        "model:mockfree/alpha": { until: NOW + 60_000 },
+        "model:mockfree/beta": { until: NOW + 60_000 },
+        "model:mockfree/gamma": { until: NOW + 60_000 },
+        "model:mockfree/acme/omega": { until: NOW + 60_000 },
+        "openrouter:free": { until: NOW + 60_000 },
+        "model:opencode-go/beam-contributor": { until: NOW + 60_000 },
+      }),
+    );
+    const router = new SmartRouter(config(), host);
+    await router.init();
+
+    const first = {
+      sessionID: "s1",
+      messages: [{ role: "user", content: "Fix the TypeScript build error in src/app.ts" }],
+      tools: {},
+    };
+    const chosen1 = await router.onContext(first as any);
+    expect(chosen1.tierLabel).toContain("subscription");
+
+    // Free models recover; stickiness must not keep the session locked on the
+    // metered subscription model now that a free candidate outranks it.
+    host.nowMs = NOW + 65_000;
+    const second = {
+      sessionID: "s1",
+      messages: [{ role: "user", content: "Fix the TypeScript build error in src/app.ts" }],
+      tools: {},
+    };
+    const chosen2 = await router.onContext(second as any);
+    expect(chosen2.key).toBe("mockfree/alpha");
+    expect(chosen2.tierLabel).toMatch(/^free/);
+  });
+});
+
 describe("SmartRouter retry fallback and durable cooldowns", () => {
   it("records a 429, switches models, persists state and speeds up the retry", async () => {
     const { host, router } = setup();
