@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
+import path from "node:path";
 import { claimTask, readyTasks, updateTaskStatus, type TaskRow } from "./task-service.js";
 import { runOpencode } from "./opencode-runner.js";
 import { generalWorkspaceDir } from "./paths.js";
@@ -188,23 +189,36 @@ export class Executor {
         }
       | undefined;
 
+    // Follow-ups continue their parent's conversation, so they must run in the
+    // parent's existing worktree (and thus the same OpenCode session). A new
+    // worktree would put the run in a different directory where the parent's
+    // session ID does not resolve, causing OpenCode to start a fresh session.
+    const policy = parseJsonObject(full?.policy);
+    const isFollowup = policy?.followup === true;
+    const followupParentID = typeof full?.parent_task_id === "string" ? full.parent_task_id : undefined;
+
     // Resolve an isolated worktree so tasks never run directly on the user's main branch.
     let effectiveProjectPath = projectPath;
     let branch = "(none)";
     if (this.useWorktrees) {
-      const worktreeInfo = createTaskWorktree(projectPath, task.id, task.title ?? undefined);
-      effectiveProjectPath = worktreeInfo.worktreePath;
-      branch = worktreeInfo.branch;
-      if (worktreeInfo.error) {
-        const message = `Task worktree isolation failed; refusing to run in main project path (${worktreeInfo.error})`;
-        this.logger.error("task.worktree_failed", message, {
-          taskID: task.id,
-          projectPath,
-          error: worktreeInfo.error,
-        });
-        updateTaskStatus(this.db, task.id, "failed", { reason: message });
-        this.emitEvent("task.failed", task.id, { reason: message });
-        return;
+      if (isFollowup && followupParentID) {
+        effectiveProjectPath = this.resolveFollowupWorktree(projectPath, followupParentID);
+        branch = "(followup)";
+      } else {
+        const worktreeInfo = createTaskWorktree(projectPath, task.id, task.title ?? undefined);
+        effectiveProjectPath = worktreeInfo.worktreePath;
+        branch = worktreeInfo.branch;
+        if (worktreeInfo.error) {
+          const message = `Task worktree isolation failed; refusing to run in main project path (${worktreeInfo.error})`;
+          this.logger.error("task.worktree_failed", message, {
+            taskID: task.id,
+            projectPath,
+            error: worktreeInfo.error,
+          });
+          updateTaskStatus(this.db, task.id, "failed", { reason: message });
+          this.emitEvent("task.failed", task.id, { reason: message });
+          return;
+        }
       }
     }
 
@@ -243,7 +257,6 @@ export class Executor {
       });
       const taskStartedAt = Date.now();
 
-      const policy = parseJsonObject(full?.policy);
       const ocSessionID =
         typeof policy?.sessionID === "string" && policy.sessionID.trim()
           ? policy.sessionID.trim()
@@ -349,6 +362,12 @@ export class Executor {
     projectPath: string,
     branch: string,
   ): string {
+    if (task.policy?.followup === true) {
+      // A follow-up is a continuation of an existing session: send the user's
+      // message as-is so the resumed session picks it up in context, without
+      // re-injecting task brief, git/PR, or scope instructions.
+      return task.goal.trim() + "\n";
+    }
     const lines: string[] = [];
     if (task.title && task.title.trim() && task.title.trim() !== task.goal.trim()) {
       lines.push(`Task: ${task.title.trim()}`);
@@ -432,6 +451,18 @@ export class Executor {
       "- After completing the task, ensure the worktree is clean (no uncommitted changes left behind).",
     );
     return lines.join("\n").trim() + "\n";
+  }
+
+  private resolveFollowupWorktree(projectPath: string, parentTaskID: string): string {
+    const candidate = path.join(projectPath, ".quarterdeck", "worktrees", parentTaskID);
+    try {
+      if (fs.existsSync(candidate)) return candidate;
+    } catch {
+      // fall through to the main project path
+    }
+    // Parent either ran without worktree isolation (non-git) or its worktree was
+    // pruned; reuse the main path so the follow-up keeps the parent's directory.
+    return projectPath;
   }
 
   private resolveProjectPath(task: Pick<TaskRow, "id" | "project_id">): string {
