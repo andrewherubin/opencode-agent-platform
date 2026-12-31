@@ -14,6 +14,9 @@ export interface WorktreeEntry { path: string; branch?: string; detached?: boole
 interface GitInfo { available?: boolean; branch?: string; remote?: string; dirty?: boolean; changedFiles?: number; lastCommit?: { hash?: string; message?: string; date?: string }; status?: string; worktrees?: WorktreeEntry[] }
 interface ContextInfo { agentsMd?: boolean; skillsDir?: boolean; skills?: number; configFiles?: string[]; hasPackageJson?: boolean; hasTests?: boolean }
 interface ProjectDetail { project?: Project; stats?: Project["stats"]; git?: GitInfo; context?: ContextInfo; tasks?: Task[] }
+interface GithubPr { number?: number; title?: string; headRefName?: string; author?: string; url?: string; state?: string }
+interface GithubRun { name?: string; conclusion?: string | null; status?: string | null; headBranch?: string; url?: string }
+interface GithubInfo { owner?: string; repo?: string; source?: string | null; prs?: GithubPr[]; runs?: GithubRun[]; pages?: { url?: string; active?: boolean }; error?: string }
 interface Task { id?: string; title?: string; goal?: string; status?: string; agent?: string | null; project_id?: string; project_path?: string; parent_task_id?: string | null; root_task_id?: string | null; created_at?: number; started_at?: number | null; updated_at?: number; completed_at?: number; result?: string | null; policy?: string }
 interface AlertRow { id?: string; type?: string; severity?: string; title?: string; message?: string; created_at?: number; dismissed_at?: number | null }
 interface UsageSummary { calls?: number; inputTokens?: number; outputTokens?: number; reasoningTokens?: number; cacheReadTokens?: number; cacheWriteTokens?: number; reportedCost?: number; estimatedCost?: number; failures?: number }
@@ -288,6 +291,22 @@ function ProjectsPage({projects, refresh, onSelect}: {projects: Project[]; refre
   }, []);
   useEffect(() => { loadDetail(detailId); }, [detailId, loadDetail]);
 
+  const [github, setGithub] = useState<GithubInfo | null>(null);
+  const [githubLoading, setGithubLoading] = useState(false);
+  useEffect(() => {
+    setGithub(null);
+    if (!detailId) return;
+    let cancelled = false;
+    setGithubLoading(true);
+    (async () => {
+      try {
+        const r = await getJson<{github: GithubInfo}>(`/api/projects/${detailId}/github`);
+        if (!cancelled) setGithub(r.github || null);
+      } catch { if (!cancelled) setGithub(null); } finally { if (!cancelled) setGithubLoading(false); }
+    })();
+    return () => { cancelled = true; };
+  }, [detailId]);
+
   async function addProject(e: React.FormEvent) {
     e.preventDefault(); setMsg(null); if (!newPath.trim()) { setMsg({kind:"error", text:"Path required"}); return; }
     try { const r = await postJson<{project: Project}>("/api/projects", { path: newPath.trim(), name: newName.trim() || undefined }); setNewPath(""); setNewName(""); setMsg({kind:"ok", text:"Project added"}); await refresh(); setDetailId(r.project.id); } catch (err) { setMsg({kind:"error", text:String(err)}); }
@@ -517,7 +536,21 @@ function ProjectsPage({projects, refresh, onSelect}: {projects: Project[]; refre
               </div>
             </div>
             <div>
-              <div className="statLabel" style={{marginBottom:8}}>Project tasks</div>
+              <div className="statLabel" style={{marginBottom:8}}>GitHub</div>
+              <div className="list">
+                {githubLoading && <div className="muted">Loading GitHub…</div>}
+                {!githubLoading && !github && <div className="muted">No GitHub data{detail.git?.remote ? " (repository may be private or `gh`/REST unavailable)" : " — no origin remote"}.</div>}
+                {github && github.error && !github.prs && !github.runs && <div className="muted">{github.error}</div>}
+                {github && (github.owner || github.repo) && <div className="listItem"><div className="statLabel">Repository</div><div className="listMeta mono" style={{marginTop:6}}>{github.owner}/{github.repo} <span className="muted">({github.source || "unknown source"})</span></div></div>}
+                {github && (github.prs || []).length > 0 && <div className="listItem"><div className="statLabel">Open PRs</div>{github.prs!.slice(0,8).map((p)=>(
+                  <div key={p.number} className="listTop" style={{marginTop:8}}><div className="listTitle">{p.title}</div><a className="muted small" href={p.url} target="_blank" rel="noopener noreferrer">#{p.number} · {p.headRefName}</a></div>
+                ))}</div>}
+                {github && (github.runs || []).length > 0 && <div className="listItem"><div className="statLabel">Recent CI</div>{github.runs!.slice(0,8).map((r, i)=>(
+                  <div key={i} className="listTop" style={{marginTop:8}}><div className="listTitle">{r.name}</div><span className={pillClass(r.conclusion === "success" ? "completed" : r.conclusion === "failure" ? "failed" : "warn")}>{r.conclusion || r.status || "—"}</span></div>
+                ))}</div>}
+                {github && github.pages?.url && <div className="listItem"><div className="statLabel">GitHub Pages</div><a className="mono" href={github.pages.url} target="_blank" rel="noopener noreferrer">{github.pages.url}</a></div>}
+              </div>
+              <div className="statLabel" style={{margin: "14px 0 8px"}}>Project tasks</div>
               <div className="list">
                 {(detail.tasks || []).length === 0 && <div className="muted">No tasks for this project yet.</div>}
                 {(detail.tasks || []).slice(0,10).map((t: Task)=>(<div className="listItem" key={t.id}><div className="listTop"><div className="listTitle">{t.title || t.goal}</div><span className={pillClass(t.status)}>{t.status}</span></div><div className="listMeta hoverOnly">{t.agent || "agent"} · {fmtTime(t.updated_at || t.created_at)}</div></div>))}
