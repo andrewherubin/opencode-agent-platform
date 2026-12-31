@@ -374,7 +374,7 @@ const ProjectsPage = memo(function ProjectsPage({projects, refresh, onSelect}: {
           parts.push(`removed ${result.prunedWorktrees.length} stale worktree(s)`);
         }
         if (Array.isArray(result.worktreePruneSkipped) && result.worktreePruneSkipped.length > 0) {
-          parts.push(`${result.worktreePruneSkipped.length} worktree(s) kept (unmerged work with local changes)`);
+          parts.push(`${result.worktreePruneSkipped.length} worktree(s) could not be removed`);
         }
         if (Array.isArray(result.errors) && result.errors.length > 0) parts.push(`errors: ${result.errors.join("; ")}`);
         setMsg({ kind: result.errors?.length ? "error" : "ok", text: parts.join(" · ") || "Git sync complete." });
