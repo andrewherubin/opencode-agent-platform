@@ -196,8 +196,13 @@ export function getProjectDetail(db: DatabaseSync, id: string): any | undefined 
     .all(id) as Array<{ id: string; status: string }>;
   if (gitInfo.available) {
     gitInfo.worktrees = listWorktrees(project.path);
+    const worktreeRoot = path.join(project.path, ".quarterdeck", "worktrees");
     for (const entry of gitInfo.worktrees ?? []) {
       const base = pathBasename(entry.path);
+      // Mark worktrees under .quarterdeck/worktrees/ as managed by Quarterdeck.
+      const normalizedPath = path.normalize(entry.path);
+      const normalizedRoot = path.normalize(worktreeRoot);
+      entry.isQuarterdeck = normalizedPath.startsWith(normalizedRoot + path.sep) || normalizedPath === normalizedRoot;
       for (const task of tasks) {
         if (base === task.id) {
           entry.taskId = task.id;

@@ -10,7 +10,7 @@ interface Project {
   stats?: { total?: number; active?: number; completed?: number; failed?: number };
   git?: GitInfo;
 }
-export interface WorktreeEntry { path: string; branch?: string; detached?: boolean; bare?: boolean; isMain?: boolean; prunable?: boolean; taskId?: string; active?: boolean; }
+export interface WorktreeEntry { path: string; branch?: string; detached?: boolean; bare?: boolean; isMain?: boolean; prunable?: boolean; taskId?: string; active?: boolean; isQuarterdeck?: boolean; }
 interface GitInfo { available?: boolean; branch?: string; remote?: string; dirty?: boolean; changedFiles?: number; lastCommit?: { hash?: string; message?: string; date?: string }; status?: string; worktrees?: WorktreeEntry[] }
 interface ContextInfo { agentsMd?: boolean; skillsDir?: boolean; skills?: number; configFiles?: string[]; hasPackageJson?: boolean; hasTests?: boolean }
 interface ProjectDetail { project?: Project; stats?: Project["stats"]; git?: GitInfo; context?: ContextInfo; tasks?: Task[] }
@@ -418,7 +418,8 @@ const ProjectsPage = memo(function ProjectsPage({projects, refresh, onSelect}: {
   }
   const canPickDirectory = typeof (window as unknown as { quarterdeck?: { selectDirectory?: unknown } }).quarterdeck?.selectDirectory === "function";
 
-  const taskWorktrees = (detail?.git?.worktrees || []).filter((w: WorktreeEntry) => !w.isMain && !w.bare);
+  // Only count Quarterdeck-managed worktrees (under .quarterdeck/worktrees/).
+  const taskWorktrees = (detail?.git?.worktrees || []).filter((w: WorktreeEntry) => !w.isMain && !w.bare && w.isQuarterdeck);
   const staleWorktrees = taskWorktrees.filter((w) => !w.active).length;
   const activeWorktrees = taskWorktrees.filter((w) => w.active).length;
   const needsOnboard = detail?.context ? (!detail.context.agentsMd || (detail.context.skills || 0) === 0) : false;

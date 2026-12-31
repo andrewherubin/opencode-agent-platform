@@ -74,10 +74,12 @@ describe("project detail worktrees", () => {
     expect(taskEntry?.taskId).toBe(task.id);
     expect(taskEntry?.active).toBe(true);
     expect(taskEntry?.branch).toMatch(/^task\//);
+    expect(taskEntry?.isQuarterdeck).toBe(true);
 
     const mainEntry = worktrees.find((w) => w.isMain);
     expect(mainEntry?.taskId).toBeUndefined();
     expect(mainEntry?.active).toBeUndefined();
+    expect(mainEntry?.isQuarterdeck).toBe(false);
 
     updateTaskStatus(db, task.id, "completed");
     const detail2 = getProjectDetail(db, project.id);
@@ -85,5 +87,31 @@ describe("project detail worktrees", () => {
     const taskEntry2 = worktrees2.find((w) => basename(w.path) === task.id);
     expect(taskEntry2?.taskId).toBe(task.id);
     expect(taskEntry2?.active).toBe(false);
+    expect(taskEntry2?.isQuarterdeck).toBe(true);
+  });
+
+  it("marks only .quarterdeck/worktrees worktrees as isQuarterdeck", { timeout: 30000 }, () => {
+    const db = openDatabase(":memory:");
+    const repo = makeRepo();
+    const project = ensureProject(db, repo, "proj");
+
+    // Create a Quarterdeck worktree
+    const task = createTask(db, { projectPath: repo, goal: "do work" });
+    createTaskWorktree(repo, task.id, task.title);
+
+    // Create a non-Quarterdeck worktree (simulate external worktree like OpenCode's)
+    const externalDir = path.join(os.tmpdir(), `qd-external-wt-${process.pid}-${Date.now()}`);
+    git(repo, ["worktree", "add", externalDir]);
+
+    const detail = getProjectDetail(db, project.id);
+    const worktrees: WorktreeEntry[] = detail?.git?.worktrees ?? [];
+
+    const qdWorktree = worktrees.find((w) => basename(w.path) === task.id);
+    expect(qdWorktree).toBeDefined();
+    expect(qdWorktree?.isQuarterdeck).toBe(true);
+
+    const externalWorktree = worktrees.find((w) => basename(w.path) === basename(externalDir));
+    expect(externalWorktree).toBeDefined();
+    expect(externalWorktree?.isQuarterdeck).toBe(false);
   });
 });
