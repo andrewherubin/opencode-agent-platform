@@ -365,6 +365,7 @@ const ProjectsPage = memo(function ProjectsPage({projects, refresh, onSelect}: {
       if (result) {
         const parts: string[] = [];
         if (result.fetched) parts.push("fetched/pruned");
+        if (result.recentered) parts.push("recentered to main");
         if (result.fastForwarded) parts.push("fast-forwarded main");
         else if (result.fastForwardSkipped) parts.push(result.fastForwardSkipped);
         if (Array.isArray(result.mergedLocalBranchesDeleted) && result.mergedLocalBranchesDeleted.length > 0) {
@@ -449,7 +450,7 @@ const ProjectsPage = memo(function ProjectsPage({projects, refresh, onSelect}: {
         </div>
 
         <div className="card">
-          <div className="cardHeader"><div><h2 className="cardTitle">Registered projects</h2><p className="cardSub">Click a project to inspect and onboard it.</p></div><button className="btn ghost" onClick={async()=>{ setBusy(true); try { const r = await postJson<any>("/api/projects/git-sync", {}); const n = (r?.items||[]).length; setMsg({kind:"ok", text:`Synced git for ${n} project(s).`}); await refresh(); if (detailId) await loadDetail(detailId); } catch(err){ setMsg({kind:"error", text:String(err)});} finally { setBusy(false);} }} disabled={busy}>Sync all git</button></div>
+          <div className="cardHeader"><div><h2 className="cardTitle">Registered projects</h2><p className="cardSub">Click a project to inspect and onboard it.</p></div><button className="btn ghost" onClick={async()=>{ setBusy(true); try { const r = await postJson<any>("/api/projects/git-sync", {}); const n = (r?.items||[]).length; const parts: string[] = [`Synced git for ${n} project(s).`]; const details = (r?.details as any[]) || []; for (const d of details) { if (d?.result?.recentered) parts.push("recentered to main"); if (d?.result?.fastForwarded) parts.push("fast-forwarded"); } setMsg({kind:"ok", text: parts.join(" · ")}); await refresh(); if (detailId) await loadDetail(detailId); } catch(err){ setMsg({kind:"error", text:String(err)});} finally { setBusy(false);} }} disabled={busy}>Sync all git</button></div>
           <div className="list">
             {projects.length === 0 && <div className="empty">No projects yet. Add one, or run the general agent without a project.</div>}
             {projects.map(p => (
@@ -466,7 +467,7 @@ const ProjectsPage = memo(function ProjectsPage({projects, refresh, onSelect}: {
                 <div className="listTop">
                   <div><div className="listTitle">{p.name}</div><div className="listMeta mono hoverOnly" title={p.path}>{p.path}</div></div>
                   <div className="split">
-                    {p.git?.available ? <span className={`pill ${p.git.dirty ? "warn" : "ok"}`}>{p.git.branch}{p.git.dirty ? " *" : ""}</span> : <span className="pill">no git</span>}
+                    {p.git?.available ? <span className={`pill ${p.git.dirty ? "warn" : "ok"}`}>{p.git.defaultBranch ?? p.git.branch}{p.git.dirty ? " *" : ""}</span> : <span className="pill">no git</span>}
                     <button type="button" className="btn ghost" onClick={(e)=>{e.stopPropagation(); onSelect(p);}} onKeyDown={(e)=>e.stopPropagation()}>Run</button>
                   </div>
                 </div>

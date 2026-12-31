@@ -9,6 +9,7 @@ import type { WorktreeEntry } from "./git-worktree-service.js";
 export interface GitInfo {
   available: boolean;
   branch?: string;
+  defaultBranch?: string;
   remote?: string;
   dirty?: boolean;
   changedFiles?: number;
@@ -47,10 +48,28 @@ function git(cwd: string, args: string[]): string | undefined {
   }
 }
 
+function getDefaultBranchName(projectPath: string): string | undefined {
+  const remoteHead = git(projectPath, ["symbolic-ref", "refs/remotes/origin/HEAD"]);
+  if (remoteHead) {
+    const branch = remoteHead.replace(/^refs\/remotes\/origin\//, "");
+    if (branch) return branch;
+  }
+  for (const candidate of ["main", "master"]) {
+    const local = git(projectPath, ["rev-parse", "--verify", candidate]);
+    if (local) return candidate;
+  }
+  return undefined;
+}
+
 export function getGitInfo(projectPath: string): GitInfo {
   const inside = git(projectPath, ["rev-parse", "--is-inside-work-tree"]);
   if (inside !== "true") return { available: false };
   const branch = git(projectPath, ["rev-parse", "--abbrev-ref", "HEAD"]);
+  const defaultBranch = getDefaultBranchName(projectPath);
+  // Always report the default branch (main/master) for the projects page,
+  // not the current branch. Agents work in isolated worktrees; the main
+  // worktree should always show the base branch.
+  const displayBranch = defaultBranch ?? branch ?? "(detached)";
   let remote: string | undefined;
   const remoteOut = git(projectPath, ["remote", "get-url", "origin"]);
   if (remoteOut) remote = redactRemote(remoteOut);
@@ -64,7 +83,8 @@ export function getGitInfo(projectPath: string): GitInfo {
   }
   return {
     available: true,
-    branch: branch || "(detached)",
+    branch: displayBranch,
+    defaultBranch,
     remote,
     dirty: statusLines.length > 0,
     changedFiles: statusLines.length,
