@@ -633,11 +633,17 @@ pre {
   cursor: pointer;
   color: inherit;
   transition: border-color var(--t-fast), background var(--t-fast);
+  position: relative;
 }
 .agentCardMain:hover { border-color: var(--line2); background: #111c38; }
 .agentCard.agentActive .agentCardMain {
   border-color: #35508f;
   box-shadow: inset 3px 0 0 var(--accent);
+  animation: agentPulse 2s ease-in-out infinite;
+}
+@keyframes agentPulse {
+  0%, 100% { box-shadow: inset 3px 0 0 var(--accent); }
+  50% { box-shadow: inset 3px 0 0 var(--accent-glow); }
 }
 .agentPod {
   display: flex;

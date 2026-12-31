@@ -233,6 +233,7 @@ export function App() {
   const recentTasks = useMemo(() => visibleTasks.slice(0, 8), [visibleTasks]);
   const runningCount = tasks.filter(t => t.status === "running").length;
   const queuedCount = tasks.filter(t => t.status === "queued").length;
+  const activeCount = runningCount + queuedCount;
 
   return (
     <div className="app">
@@ -254,6 +255,7 @@ export function App() {
         <div className="sideFooter">
           <div><span className={`dot ${health?.status === "ok" ? "ok" : "bad"}`}></span>{health?.status === "ok" ? "Daemon connected" : "Daemon offline"}</div>
           <div style={{marginTop:8}}>{runningCount} running · {queuedCount} queued</div>
+          {activeCount > 0 && <div style={{marginTop:6, display:"flex", alignItems:"center", gap:6}}><span className="pill running">●</span><span className="muted small">{activeCount} active now</span></div>}
         </div>
       </aside>
 
@@ -626,7 +628,7 @@ const AgentsPage = memo(function AgentsPage({tasks, projects, selectedTaskId, se
       } catch { /* ignore */ }
     };
     load();
-    const id = setInterval(load, 2000);
+    const id = setInterval(load, 3000);
     return () => { cancelled = true; clearInterval(id); };
   }, [selectedTaskId]);
   const progress = useMemo(() => events.filter(e => e.type === "task.progress").map(e => { try { return { ts: e.created_at, ...JSON.parse(e.data || "{}") }; } catch { return { ts: e.created_at, kind: "event" }; } }), [events]);
@@ -663,7 +665,9 @@ const AgentsPage = memo(function AgentsPage({tasks, projects, selectedTaskId, se
   const RECENT_MS = 6 * 60 * 60 * 1000;
   const isDismissed = (t: Task) => parsePolicy(t.policy).dismissed === true;
   const isRecentOrActive = (t: Task) => t.status === "running" || t.status === "queued" || ((t.updated_at || t.created_at || 0) > now - RECENT_MS);
+  // Show all non-followup tasks for the main grid; follow-ups are shown separately
   const visible = (tasks as Task[]).filter(t => !isFollowupTask(t) && (showAll || (!isDismissed(t) && isRecentOrActive(t))));
+  // Group by work stream: root task + subagents (not follow-ups)
   const roots = visible.filter((t:Task) => !t.parent_task_id || !visible.some((x:Task)=>x.id===t.parent_task_id));
   const byProject = new Map<string, Task[]>();
   for (const t of roots) {
@@ -683,14 +687,20 @@ const AgentsPage = memo(function AgentsPage({tasks, projects, selectedTaskId, se
     const kids = (tasks as Task[]).filter(x => x.parent_task_id === t.id && x.id !== t.id && !isFollowupTask(x) && (showAll || (!isDismissed(x) && (isRecentOrActive(x) || t.status === "running" || t.status === "queued"))));
     const followups = (tasks as Task[]).filter(x => x.parent_task_id === t.id && isFollowupTask(x));
     const active = t.status === "running" || t.status === "queued";
+    const hasActiveDescendant = kids.some(k => k.status === "running" || k.status === "queued");
     return (
-      <div className={`agentCard ${active ? "agentActive" : ""}`} style={{marginLeft: depth ? 14 : 0}}>
+      <div className={`agentCard ${active || hasActiveDescendant ? "agentActive" : ""}`} style={{marginLeft: depth ? 14 : 0}}>
         <button type="button" className="agentCardMain" onClick={()=>t.id && setSelectedTaskId(t.id)} aria-pressed={selectedTaskId===t.id} style={{borderColor: selectedTaskId===t.id ? "#4b6ab0" : undefined}}>
           <div className="listTop">
             <div className="listTitle">{t.title || t.goal || "Untitled"}</div>
             <div className="split"><span className="pill">{t.agent || "agent"}</span><span className={pillClass(t.status)}>{t.status || "unknown"}</span></div>
           </div>
-          <div className="listMeta">{fmtTime(t.updated_at || t.created_at)}{active ? ` · ${fmtDuration(Date.now() - (t.started_at || t.created_at || Date.now()))}` : ""}{followups.length ? ` · ${followups.length} follow-up${followups.length>1?"s":""}` : ""}</div>
+          <div className="listMeta">
+            {fmtTime(t.updated_at || t.created_at)}
+            {active ? ` · ${fmtDuration(Date.now() - (t.started_at || t.created_at || Date.now()))}` : ""}
+            {followups.length ? ` · ${followups.length} follow-up${followups.length>1?"s":""}` : ""}
+            {kids.length ? ` · ${kids.length} subagent${kids.length>1?"s":""}` : ""}
+          </div>
           <div className="listMeta hoverOnly mono">{shortId(t.id)}</div>
         </button>
         {kids.length > 0 && <div className="agentPod">{kids.map(k => <AgentCard key={k.id} t={k} depth={depth+1} />)}</div>}
@@ -702,14 +712,14 @@ const AgentsPage = memo(function AgentsPage({tasks, projects, selectedTaskId, se
     <div className="grid two">
       <div className="card" style={{minHeight:0, display:"flex", flexDirection:"column"}}>
         <div className="cardHeader">
-          <div><h2 className="cardTitle">Agents</h2><p className="cardSub">Active and recent agents, grouped by project. Subagents nest under their parent.</p></div>
+          <div><h2 className="cardTitle">Agents</h2><p className="cardSub">Active work streams grouped by project. Subagents nest under their parent; follow-ups appear separately.</p></div>
           <label className="muted small" style={{display:"flex", alignItems:"center", gap:8}}><input type="checkbox" checked={showAll} onChange={e=>setShowAll(e.target.checked)} style={{width:"auto"}} />Show all</label>
         </div>
         <div style={{overflow:"auto", minHeight:0, display:"flex", flexDirection:"column", gap:16}}>
           {groups.length === 0 && <div className="empty">No {showAll ? "" : "active or recent "}agents.</div>}
           {groups.map(([pid, items]) => (
             <div key={pid} className="projectGroup">
-              <div className="projectGroupHeader"><span className="projectGroupName">{projectName(pid)}</span><span className="muted small">{items.length} agent{items.length===1?"":"s"}</span></div>
+              <div className="projectGroupHeader"><span className="projectGroupName">{projectName(pid)}</span><span className="muted small">{items.length} work stream{items.length===1?"":"s"}</span></div>
               <div className="agentGrid">{items.map(t => <AgentCard key={t.id} t={t} depth={0} />)}</div>
             </div>
           ))}
@@ -717,7 +727,7 @@ const AgentsPage = memo(function AgentsPage({tasks, projects, selectedTaskId, se
       </div>
       <div className="card" style={{display:"flex", flexDirection:"column", minHeight:0}}>
         <div className="cardHeader">
-          <div><h2 className="cardTitle">Agent detail</h2><p className="cardSub">High-level view of what the selected agent is doing.</p></div>
+          <div><h2 className="cardTitle">Agent detail</h2><p className="cardSub">What the selected agent is working on.</p></div>
           {taskDetail && !isActive && <button type="button" className="btn ghost" onClick={()=>taskDetail.id && dismissTask(taskDetail.id)} disabled={dismissBusy===taskDetail.id}>{dismissBusy===taskDetail.id?"Dismissing…":"Dismiss"}</button>}
         </div>
         {!taskDetail && <div className="empty">Select an agent to inspect.</div>}
@@ -743,12 +753,24 @@ const AgentsPage = memo(function AgentsPage({tasks, projects, selectedTaskId, se
             </div>
 
             <div>
-              <div className="statLabel" style={{marginBottom:8}}>Subagents / follow-ups</div>
+              <div className="statLabel" style={{marginBottom:8}}>Subagents</div>
               <div className="list">
                 {taskTree.length <= 1 && <div className="muted">No subagents.</div>}
-                {taskTree.filter((t:Task)=>t.id !== taskDetail.id).map((t:Task)=>(
+                {taskTree.filter((t:Task)=>t.id !== taskDetail.id && !isFollowupTask(t)).map((t:Task)=>(
                   <button type="button" className="listItem" key={t.id} onClick={()=>setSelectedTaskId(t.id)} style={{cursor:"pointer", textAlign:"left", width:"100%", borderColor: selectedTaskId===t.id ? "#4b6ab0" : undefined}}>
-                    <div className="listTop"><div className="listTitle">{isFollowupTask(t) ? "↩ " : ""}{t.title || t.goal}</div><div className="split">{isFollowupTask(t) && <span className="pill followup">follow-up</span>}<span className="pill">{t.agent || "agent"}</span><span className={pillClass(t.status)}>{t.status}</span></div></div>
+                    <div className="listTop"><div className="listTitle">{t.title || t.goal}</div><div className="split"><span className="pill">{t.agent || "agent"}</span><span className={pillClass(t.status)}>{t.status}</span></div></div>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <div className="statLabel" style={{marginBottom:8}}>Follow-ups</div>
+              <div className="list">
+                {taskTree.filter((t:Task)=>isFollowupTask(t)).length === 0 && <div className="muted">No follow-ups.</div>}
+                {taskTree.filter((t:Task)=>isFollowupTask(t)).map((t:Task)=>(
+                  <button type="button" className="listItem" key={t.id} onClick={()=>setSelectedTaskId(t.id)} style={{cursor:"pointer", textAlign:"left", width:"100%", borderColor: selectedTaskId===t.id ? "#4b6ab0" : undefined}}>
+                    <div className="listTop"><div className="listTitle">↩ {t.title || t.goal}</div><div className="split"><span className="pill followup">follow-up</span><span className="pill">{t.agent || "agent"}</span><span className={pillClass(t.status)}>{t.status}</span></div></div>
                   </button>
                 ))}
               </div>
