@@ -8,14 +8,18 @@ export interface PlatformToolsOptions {
   taskIDForSession?: (sessionID: string) => string | undefined;
 }
 
+// Optional tool inputs accept omitted keys and explicit null: Effect's JSON Schema conversion
+// advertises optional fields as nullable, so rejecting null would fail schema validation.
+const optional = <S extends Schema.Constraint>(schema: S) => Schema.optionalKey(Schema.NullOr(schema));
+
 const TaskSpec = Schema.Struct({
   goal: Schema.String,
-  title: Schema.optional(Schema.String),
-  agent: Schema.optional(Schema.String),
-  scope: Schema.optional(Schema.Unknown),
-  acceptance: Schema.optional(Schema.Unknown),
-  dependsOn: Schema.optional(Schema.Array(Schema.String)),
-  budget: Schema.optional(Schema.Unknown),
+  title: optional(Schema.String),
+  agent: optional(Schema.String),
+  scope: optional(Schema.Unknown),
+  acceptance: optional(Schema.Unknown),
+  dependsOn: optional(Schema.Array(Schema.String)),
+  budget: optional(Schema.Unknown),
 });
 
 const DelegateInput = Schema.Struct({
@@ -24,13 +28,15 @@ const DelegateInput = Schema.Struct({
 
 const WaitInput = Schema.Struct({
   taskIDs: Schema.Array(Schema.String),
-  timeoutMs: Schema.optional(Schema.Number),
+  timeoutMs: optional(Schema.Number),
 });
 
+// Status is optional to tolerate session resumption after interruptions (e.g., credit exhaustion).
+// When omitted, defaults to "completed" to avoid schema validation failures on stale tool calls.
 const FinishInput = Schema.Struct({
-  taskID: Schema.optional(Schema.String),
-  status: Schema.Union([Schema.Literal("completed"), Schema.Literal("failed"), Schema.Literal("cancelled")]),
-  summary: Schema.optional(Schema.String),
+  taskID: optional(Schema.String),
+  status: optional(Schema.Union([Schema.Literal("completed"), Schema.Literal("failed"), Schema.Literal("cancelled")])),
+  summary: optional(Schema.String),
 });
 
 const StatusInput = Schema.Struct({
@@ -124,10 +130,15 @@ export function registerPlatformTools(ctx: any, options: PlatformToolsOptions): 
         const sessionID = typeof context?.sessionID === "string" ? context.sessionID : undefined;
         const taskID = input.taskID || (sessionID ? options.taskIDForSession?.(sessionID) : undefined);
         if (!taskID) throw new Error("platform_finish: taskID is required");
+        // Status is optional; default to "completed" for backward compatibility with interrupted sessions.
+        const status = input.status ?? "completed";
+        if (status !== "completed" && status !== "failed" && status !== "cancelled") {
+          throw new Error(`platform_finish: invalid status "${status}"`);
+        }
         const res = await fetch(`${daemonBase()}/api/tasks/${taskID}/status`, {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ status: input.status, result: { summary: input.summary } }),
+          body: JSON.stringify({ status, result: { summary: input.summary } }),
         });
         if (!res.ok) throw new Error(`platform_finish failed: ${res.status}`);
         const data = (await res.json()) as any;

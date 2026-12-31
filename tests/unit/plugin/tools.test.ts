@@ -1,3 +1,4 @@
+import { Schema } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { getDaemonClient, resetDaemonClientForTests } from "../../../src/plugin/daemon-client.js";
 import { registerPlatformTools } from "../../../src/plugin/tools.js";
@@ -12,6 +13,7 @@ function okJson(body: unknown): Response {
 
 interface CapturedTool {
   name: string;
+  input: unknown;
   execute: (input: unknown, context?: unknown) => Promise<{ output: unknown }>;
 }
 
@@ -103,6 +105,34 @@ describe("platform_delegate (subagent delegation entry point)", () => {
   });
 });
 
+describe("platform tool input schemas", () => {
+  it("accepts omitted and null optional fields advertised as nullable", () => {
+    const { tools } = register();
+    const delegate = tools.get("platform_delegate")!;
+    const decodeDelegate = Schema.decodeUnknownSync(delegate.input as never);
+    expect(
+      decodeDelegate({
+        tasks: [{ goal: "x", title: null, agent: null, dependsOn: null, scope: null, acceptance: null, budget: null }],
+      }),
+    ).toMatchObject({ tasks: [{ goal: "x", title: null, agent: null, dependsOn: null }] });
+
+    const wait = tools.get("platform_wait")!;
+    const decodeWait = Schema.decodeUnknownSync(wait.input as never);
+    expect(decodeWait({ taskIDs: ["t1"], timeoutMs: null })).toEqual({ taskIDs: ["t1"], timeoutMs: null });
+
+    const finish = tools.get("platform_finish")!;
+    const decodeFinish = Schema.decodeUnknownSync(finish.input as never);
+    expect(decodeFinish({ status: "completed", taskID: null, summary: null })).toEqual({
+      status: "completed",
+      taskID: null,
+      summary: null,
+    });
+    // Status is now optional to tolerate session resumption after interruptions.
+    expect(decodeFinish({ taskID: "t1" })).toEqual({ taskID: "t1", status: undefined });
+    expect(decodeFinish({})).toEqual({ status: undefined });
+  });
+});
+
 describe("platform_finish", () => {
   it("uses the linked task id when taskID is omitted", async () => {
     const { tools, fetch } = register();
@@ -121,6 +151,25 @@ describe("platform_finish", () => {
     const finish = tools.get("platform_finish")!;
     await expect(finish.execute({ status: "completed" }, { sessionID: "ses-other" })).rejects.toThrow(
       "platform_finish: taskID is required",
+    );
+  });
+
+  it("defaults to completed status when omitted (tolerates interrupted sessions)", async () => {
+    const { tools, fetch } = register();
+    fetch.mockImplementation(async () => okJson({ task: { id: "task-x", status: "completed" } }));
+    const finish = tools.get("platform_finish")!;
+    // Omit status to simulate session resumption after interruption
+    const result = await finish.execute({ taskID: "task-x", summary: "recovered" }, {});
+    expect(result).toEqual({ output: { task: { id: "task-x", status: "completed" } } });
+    const [, init] = fetch.mock.calls[0] as [string, RequestInit];
+    expect(JSON.parse(String(init.body))).toEqual({ status: "completed", result: { summary: "recovered" } });
+  });
+
+  it("rejects invalid status values", async () => {
+    const { tools } = register();
+    const finish = tools.get("platform_finish")!;
+    await expect(finish.execute({ taskID: "task-x", status: "running" as any }, {})).rejects.toThrow(
+      'platform_finish: invalid status "running"',
     );
   });
 });
