@@ -32,6 +32,7 @@ export interface PromptAnalysis {
     writing: boolean;
     quick: boolean;
     image: boolean;
+    multiPart: boolean;
   };
   summary: string;
   outputReserve?: number;
@@ -76,6 +77,21 @@ const IMAGE_EXT = /\.(png|jpe?g|gif|webp|bmp|svg|heic|heif|avif|tiff?)(?:$|[?#])
 const PDF_EXT = /\.pdf(?:$|[?#])/i;
 const AUDIO_EXT = /\.(mp3|wav|m4a|ogg|flac|aac|opus|webm)(?:$|[?#])/i;
 const VIDEO_EXT = /\.(mp4|mov|mkv|avi|m4v|mpeg|mpg)(?:$|[?#])/i;
+
+/** Detects multi-part requests: multiple bullet points, numbered items, or distinct sections. */
+function isMultiPart(text: string): boolean {
+  if (!text) return false;
+  // Count bullet points (-, *, +) or numbered items (1., 2., etc.)
+  const bulletLines = text.match(/^[ \t]*[-*+][ \t]+/gm);
+  const numberedLines = text.match(/^[ \t]*\d+[.)][ \t]+/gm);
+  const bulletCount = (bulletLines?.length ?? 0) + (numberedLines?.length ?? 0);
+  // Multiple distinct items (5+) indicate a multi-part request
+  if (bulletCount >= 5) return true;
+  // Also detect multiple distinct sections with headers
+  const headers = text.match(/^#+\s+/gm);
+  if ((headers?.length ?? 0) >= 3) return true;
+  return false;
+}
 
 export function modalityForFile(file: PromptFileLike): string | undefined {
   const uri = typeof file.uri === "string" ? file.uri.trim() : "";
@@ -140,6 +156,8 @@ export function analyzePrompt(text: string, options: AnalyzePromptOptions = {}):
   const agent = (options.subagentAgent ?? "").trim().toLowerCase();
   const agentKind = agent ? kindForAgent(agent) : undefined;
 
+  const multiPart = isMultiPart(trimmed);
+
   let kind: RouteKind;
   if (agentKind === "explore") {
     kind = "explore";
@@ -169,6 +187,7 @@ export function analyzePrompt(text: string, options: AnalyzePromptOptions = {}):
   if (reasoning) reasons.push("reasoning");
   if (writing) reasons.push("writing");
   if (quick) reasons.push("quick");
+  if (multiPart) reasons.push("multiPart");
   if (modalities.length) reasons.push(`needs:${modalities.join("+")}`);
   if (sessionInputTokens > 100_000) reasons.push(`session~${Math.round(sessionInputTokens / 1000)}k`);
 
@@ -179,7 +198,7 @@ export function analyzePrompt(text: string, options: AnalyzePromptOptions = {}):
     estimatedTokens,
     sessionInputTokens,
     requiredInputModalities: modalities,
-    signals: { code, reasoning, writing, quick, image: imageAttachment },
+    signals: { code, reasoning, writing, quick, image: imageAttachment, multiPart },
     summary: `${kind} (~${estimatedTokens} tok${reasons.length ? `, ${reasons.join(", ")}` : ""})`,
     outputReserve: options.outputReserve,
   };
@@ -190,10 +209,18 @@ export function analyzePrompt(text: string, options: AnalyzePromptOptions = {}):
  * project context). Explicit caller choices always win; this is only the fallback
  * used when no agent is specified. Pure decision logic lives here (core) so both
  * the daemon and plugin can reuse it.
+ * 
+ * Multi-part requests (5+ bullet points or numbered items) route to orchestrator
+ * when there's a project context, or general otherwise - they need decomposition
+ * into subtasks rather than direct coding, even if they contain code-related terms.
  */
 export function selectAgent(goal: string, hasProject = false): string {
-  const kind = analyzePrompt(goal ?? "").kind;
-  switch (kind) {
+  const analysis = analyzePrompt(goal ?? "");
+  // Multi-part requests with many items should use orchestrator/general to decompose work
+  if (analysis.signals.multiPart) {
+    return hasProject ? "orchestrator" : "general";
+  }
+  switch (analysis.kind) {
     case "quick":
       return "quick";
     case "coding":

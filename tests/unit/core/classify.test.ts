@@ -5,6 +5,7 @@ import {
   extractSubagentTask,
   modalityForFile,
   normalizeTaskText,
+  selectAgent,
   SUBAGENT_PREFIX,
 } from "../../../src/core/classify.js";
 
@@ -102,6 +103,73 @@ describe("analyzePrompt task classification", () => {
     const analysis = analyzePrompt("Fix the bug in src/app.ts");
     expect(analysis.summary).toContain("coding");
     expect(analysis.summary).toContain("code");
+  });
+
+  it("detects multi-part requests with many bullet points", () => {
+    const multiPart = analyzePrompt(`Fix these issues:
+- declaring multiple attackers doesn't work
+- UI bugs interrupt the game
+- card database shows dual cards incorrectly
+- keywords not shown properly
+- pin mechanic is weak
+- resource caps are strange
+- breakthrough should be trample
+- add haste mechanic
+- vigilance is boring
+- refit is not fun
+- currencies command is weak
+- leaders should not all have MV2
+- doctrines need buff
+- game should move faster
+- UI needs improvements
+- balance pass needed`);
+    expect(multiPart.signals.multiPart).toBe(true);
+    expect(multiPart.kind).toBe("coding"); // Still detects code content
+  });
+
+  it("does not flag single-item requests as multi-part", () => {
+    const single = analyzePrompt("- Fix the bug in src/app.ts");
+    expect(single.signals.multiPart).toBe(false);
+  });
+
+  it("detects numbered lists as multi-part", () => {
+    const numbered = analyzePrompt(`Tasks:
+1. First task
+2. Second task
+3. Third task
+4. Fourth task
+5. Fifth task`);
+    expect(numbered.signals.multiPart).toBe(true);
+  });
+});
+
+describe("selectAgent", () => {
+  it("routes multi-part requests to orchestrator when hasProject is true", () => {
+    const multiPartGoal = `Fix these issues:
+- bug one
+- bug two
+- bug three
+- bug four
+- bug five`;
+    expect(selectAgent(multiPartGoal, true)).toBe("orchestrator");
+  });
+
+  it("routes multi-part requests to general when hasProject is false", () => {
+    const multiPartGoal = `Fix these issues:
+- bug one
+- bug two
+- bug three
+- bug four
+- bug five`;
+    expect(selectAgent(multiPartGoal, false)).toBe("general");
+  });
+
+  it("routes simple coding requests to coder", () => {
+    expect(selectAgent("Fix the TypeScript error in src/app.ts", true)).toBe("coder");
+  });
+
+  it("routes reasoning to orchestrator", () => {
+    expect(selectAgent("Analyze the trade-offs of this architecture", true)).toBe("orchestrator");
   });
 });
 
