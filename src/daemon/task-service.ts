@@ -268,3 +268,22 @@ export function handoff(
     budget: input.budget,
   });
 }
+
+/**
+ * Retry a failed or interrupted task by resetting it to queued status.
+ * Clears the previous result so the task can run fresh.
+ * Returns the updated task row, or undefined if the task doesn't exist or isn't retryable.
+ */
+export function retryTask(db: DatabaseSync, id: string): TaskRow | undefined {
+  const task = getTask(db, id);
+  if (!task) return undefined;
+  // Only allow retrying tasks that are in a terminal state (failed, cancelled, or interrupted)
+  if (task.status !== "failed" && task.status !== "cancelled" && task.status !== "interrupted") {
+    return undefined;
+  }
+  const now = Date.now();
+  db.prepare(
+    "UPDATE tasks SET status = 'queued', result = NULL, started_at = NULL, completed_at = NULL, updated_at = ? WHERE id = ?",
+  ).run(now, id);
+  return getTask(db, id);
+}

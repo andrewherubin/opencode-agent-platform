@@ -55,6 +55,7 @@ import {
   handoff,
   listTasks,
   readyTasks,
+  retryTask,
   taskTree,
   updateTaskStatus,
 } from "./task-service.js";
@@ -706,6 +707,22 @@ export async function handleRequest(
       const task = dismissTask(db, taskDismissMatch[1]);
       if (!task) {
         sendError(res, 404, "not_found", "Task not found");
+        return;
+      }
+      sendJson(res, 200, { task });
+      return;
+    }
+
+    const taskRetryMatch = pathname.match(/^\/api\/tasks\/([^/]+)\/retry$/);
+    if (taskRetryMatch && method === "POST") {
+      const task = retryTask(db, taskRetryMatch[1]);
+      if (!task) {
+        const existing = getTask(db, taskRetryMatch[1]);
+        if (!existing) {
+          sendError(res, 404, "not_found", "Task not found");
+        } else {
+          sendError(res, 409, "not_retryable", `Task cannot be retried (status: ${existing.status})`);
+        }
         return;
       }
       sendJson(res, 200, { task });
