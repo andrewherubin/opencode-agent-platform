@@ -615,9 +615,11 @@ const AgentsPage = memo(function AgentsPage({tasks, projects, selectedTaskId, se
   const [events, setEvents] = useState<any[]>([]);
   const [cancelBusy, setCancelBusy] = useState(false);
   const [cancelMsg, setCancelMsg] = useState<{kind:"ok"|"error"; text:string} | null>(null);
+  const [retryBusy, setRetryBusy] = useState(false);
+  const [retryMsg, setRetryMsg] = useState<{kind:"ok"|"error"; text:string} | null>(null);
   const [showAll, setShowAll] = useState(false);
   const [dismissBusy, setDismissBusy] = useState("");
-  useEffect(() => { setCancelMsg(null); }, [selectedTaskId, taskDetail?.status]);
+  useEffect(() => { setCancelMsg(null); setRetryMsg(null); }, [selectedTaskId, taskDetail?.status]);
   useEffect(() => {
     if (!selectedTaskId) { setEvents([]); return; }
     let cancelled = false;
@@ -642,6 +644,15 @@ const AgentsPage = memo(function AgentsPage({tasks, projects, selectedTaskId, se
     catch (err) { setCancelMsg({ kind: "error", text: `Cancel failed: ${String(err)}` }); }
     finally { setCancelBusy(false); }
   }
+
+  async function retrySelected() {
+    if (!taskDetail?.id) return;
+    setRetryBusy(true); setRetryMsg(null);
+    try { await postJson(`/api/tasks/${taskDetail.id}/retry`, {}); setRetryMsg({ kind: "ok", text: "Task re-queued for retry." }); await refresh(); reloadDetail?.(); }
+    catch (err) { setRetryMsg({ kind: "error", text: `Retry failed: ${String(err)}` }); }
+    finally { setRetryBusy(false); }
+  }
+
   async function dismissTask(id: string) {
     setDismissBusy(id);
     try { await postJson(`/api/tasks/${id}/dismiss`, {}); if (selectedTaskId === id) setSelectedTaskId(""); await refresh(); } catch { /* ignore */ }
@@ -740,11 +751,13 @@ const AgentsPage = memo(function AgentsPage({tasks, projects, selectedTaskId, se
                   <span className="pill">{taskDetail.agent || "agent"}</span>
                   <span className={pillClass(taskDetail.status)}>{taskDetail.status}</span>
                   {canCancel && <button type="button" className="btn ghost" onClick={cancelSelected} disabled={cancelBusy}>{cancelBusy ? "Cancelling..." : "Cancel"}</button>}
+                  {(taskDetail.status === "failed" || taskDetail.status === "cancelled" || taskDetail.status === "interrupted") && <button type="button" className="btn ghost" onClick={retrySelected} disabled={retryBusy}>{retryBusy ? "Retrying..." : "Retry"}</button>}
                 </div>
               </div>
               <div className="listMeta">Created: {fmtTime(taskDetail.created_at)} · Updated: {fmtTime(taskDetail.updated_at)}{isActive ? ` · Elapsed ${fmtDuration(Date.now() - (taskDetail.started_at || taskDetail.created_at || Date.now()))}` : ""}</div>
               <div className="listMeta mono hoverOnly">ID: {taskDetail.id}</div>
               {cancelMsg && <div className={`msg ${cancelMsg.kind}`}>{cancelMsg.text}</div>}
+              {retryMsg && <div className={`msg ${retryMsg.kind}`}>{retryMsg.text}</div>}
             </div>
 
             <div>
