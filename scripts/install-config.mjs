@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,6 +12,8 @@ const skillsTargetDir = path.join(configDir, "skills");
 const skillsSourceDir = path.join(repoRoot, "docs", "skills");
 const agentsSource = path.join(repoRoot, "docs", "AGENTS.slim.md");
 const agentsTarget = path.join(configDir, "AGENTS.md");
+const agentsConfigSource = path.join(repoRoot, ".opencode", "agents.jsonc");
+const agentsConfigTarget = path.join(configDir, "agents.jsonc");
 
 function ensureDir(dir) {
   mkdirSync(dir, { recursive: true });
@@ -43,11 +45,21 @@ if (!existsSync(skillsSourceDir)) {
   console.error(`Missing source: ${skillsSourceDir}`);
   process.exit(1);
 }
+if (!existsSync(agentsConfigSource)) {
+  console.error(`Missing source: ${agentsConfigSource}`);
+  console.error("Run 'npm run build' first to generate agent profiles.");
+  process.exit(1);
+}
 
 ensureDir(configDir);
 ensureDir(skillsTargetDir);
 
 copyFileSync(agentsSource, agentsTarget);
+
+// Install agent profiles configuration
+if (existsSync(agentsConfigSource)) {
+  copyFileSync(agentsConfigSource, agentsConfigTarget);
+}
 
 const skillNames = readdirSync(skillsSourceDir)
   .filter((name) => statSync(path.join(skillsSourceDir, name)).isDirectory())
@@ -63,6 +75,7 @@ for (const name of skillNames) {
 console.log("OpenCode config installed (idempotent).");
 console.log(`  Config dir: ${configDir}`);
 console.log(`  AGENTS.md:  ${agentsSource} -> ${agentsTarget}`);
+console.log(`  agents.jsonc: ${agentsConfigSource} -> ${agentsConfigTarget}`);
 console.log(`  Skills:     ${skillNames.length} skill(s), ${totalFiles} file(s) copied`);
 for (const name of skillNames) {
   console.log(`    - ${name} -> ${path.join(skillsTargetDir, name)}`);

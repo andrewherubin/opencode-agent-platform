@@ -38,6 +38,12 @@ Install the OpenCode plugin:
 npm run install:plugin   # copies dist/plugin.js to ~/.config/opencode/plugins/agent-platform.js
 ```
 
+Install agent profiles and skills (ensures OpenCode and Quarterdeck agents behave identically):
+
+```sh
+npm run install:config   # copies agents.jsonc, AGENTS.md, and skills to ~/.config/opencode/
+```
+
 Then restart OpenCode. The plugin auto-starts the daemon if it is not running.
 
 ## Configuration
