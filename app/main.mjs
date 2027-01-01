@@ -556,6 +556,7 @@ function createWindow() {
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
+      sandbox: true,
       preload: path.join(__dirname, "preload.cjs"),
     },
   });
@@ -574,6 +575,27 @@ function createWindow() {
   });
   mainWindow.webContents.on("render-process-gone", (_event, details) => {
     dlog("error", "window.render_gone", "Renderer process gone", details);
+    // Recover from renderer crashes by reloading the window after a short delay.
+    // Exit code -36861 (0xFFFF9003) is a common GPU/renderer crash on Windows.
+    setTimeout(() => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        dlog("info", "window.reload_after_crash", "Reloading window after renderer crash");
+        mainWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(STARTUP_HTML)}`);
+        // Re-load the dashboard once daemon is confirmed healthy.
+        httpGet(`${BASE_URL}/api/health`, 1500).then((res) => {
+          if (res.status === 200) {
+            mainWindow.loadURL(BASE_URL);
+          }
+        }).catch(() => {
+          // Daemon may be restarting; retry health check once.
+          setTimeout(() => {
+            httpGet(`${BASE_URL}/api/health`, 1500).then((res2) => {
+              if (res2.status === 200) mainWindow.loadURL(BASE_URL);
+            }).catch(() => {});
+          }, 2000);
+        });
+      }
+    }, 1000);
   });
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
@@ -668,6 +690,9 @@ if (!gotLock) {
   });
 
   app.whenReady().then(async () => {
+    // Disable hardware acceleration to avoid GPU renderer crashes on Windows.
+    // Exit code -36861 (0xFFFF9003) is commonly caused by GPU issues.
+    app.disableHardwareAcceleration();
     dlog("info", "app.ready", "Desktop app ready", { version: app.getVersion(), isPackaged, port: PORT });
     ensureOpencodePlugin();
     registerStartAtLogin();
