@@ -232,7 +232,7 @@ export class Executor {
         goal: full?.goal ?? task.goal,
         agent: full?.agent ?? task.agent,
         scope: parseJsonArray(full?.scope),
-        acceptance: parseJsonArray(full?.acceptance),
+        acceptance: parseJsonObject(full?.acceptance),
         budget: parseJsonObject(full?.budget),
         policy: parseJsonObject(full?.policy),
         parentID: full?.parent_task_id ?? undefined,
@@ -356,7 +356,7 @@ export class Executor {
       goal: string;
       agent: string | null;
       scope?: string[];
-      acceptance?: string[];
+      acceptance?: Record<string, unknown>;
       budget?: Record<string, unknown>;
       policy?: Record<string, unknown>;
       parentID?: string;
@@ -389,8 +389,16 @@ export class Executor {
     if (task.scope && task.scope.length > 0) {
       lines.push("", "Scope / owned areas:", ...task.scope.map((s) => `- ${s}`));
     }
-    if (task.acceptance && task.acceptance.length > 0) {
-      lines.push("", "Acceptance criteria:", ...task.acceptance.map((a) => `- ${a}`));
+    if (task.acceptance && typeof task.acceptance === "object" && !Array.isArray(task.acceptance)) {
+      const criteria: string[] = [];
+      if (task.acceptance.prRequired === true) criteria.push("- PR creation is required: open a pull request with your changes.");
+      if (task.acceptance.testsPass === true) criteria.push("- All tests must pass before marking the task complete.");
+      for (const [key, value] of Object.entries(task.acceptance)) {
+        if (key !== "prRequired" && key !== "testsPass") {
+          criteria.push(`- ${key}: ${String(value)}`);
+        }
+      }
+      if (criteria.length > 0) lines.push("", "Acceptance criteria:", ...criteria);
     }
     if (task.budget && Object.keys(task.budget).length > 0) {
       lines.push("", "Budget / policy hints:", `- ${JSON.stringify(task.budget)}`);
