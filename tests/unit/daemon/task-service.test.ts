@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { openDatabase } from "../../../src/daemon/db.js";
 import {
   cancelTask,
+  claimTask,
   canonicalizeProjectPath,
   createTask,
   ensureProject,
@@ -97,6 +98,37 @@ describe("task service", () => {
     createTask(db, { projectPath: "/tmp/p3", goal: "child", parentTaskID: root.id });
     const tree = taskTree(db, root.id);
     expect(tree.length).toBe(2);
+  });
+
+  it("follow-up tasks cannot be claimed while parent is running", () => {
+    const db = openDatabase(":memory:");
+    const parent = createTask(db, { projectPath: "/tmp/p4", goal: "parent task" });
+    // Manually set parent to running status
+    db.prepare("UPDATE tasks SET status = 'running' WHERE id = ?").run(parent.id);
+    // Create a follow-up task with policy.followup = true
+    db.prepare(
+      `INSERT INTO tasks (id, project_id, parent_task_id, root_task_id, title, goal, status, priority, agent,
+       scope, acceptance, budget, policy, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, 'queued', 0, 'orchestrator', '[]', '[]', '{}', ?, ?, ?)`,
+    ).run(
+      "followup-123",
+      parent.project_id,
+      parent.id,
+      parent.id,
+      "follow-up",
+      "continue parent work",
+      JSON.stringify({ followup: true }),
+      Date.now(),
+      Date.now(),
+    );
+    // Should not be claimable while parent is running
+    const claimed = claimTask(db, "followup-123");
+    expect(claimed).toBeUndefined();
+    // After parent completes, follow-up should be claimable
+    updateTaskStatus(db, parent.id, "completed");
+    const claimedAfter = claimTask(db, "followup-123");
+    expect(claimedAfter).toBeDefined();
+    expect(claimedAfter?.status).toBe("running");
   });
 });
 
