@@ -31,6 +31,18 @@ interface MessageLike {
 
 const DEFAULT_KEEP_RECENT = 6;
 const TRUNCATED_PLACEHOLDER = "[truncated ...]";
+const TOOL_RESULT_TYPES = new Set(["json", "text", "error", "content"]);
+
+/**
+ * A tool-result with type "content" must carry an array of Tool.Content parts
+ * (`{ type: "text", text }` / `{ type: "file", ... }`). Replacing its value with
+ * a bare string produces an invalid request history that fails Effect Schema
+ * validation on the next model drain and permanently breaks the session.
+ */
+function truncatedToolResultValue(type: string): unknown {
+  if (type === "content") return [{ type: "text", text: TRUNCATED_PLACEHOLDER }];
+  return TRUNCATED_PLACEHOLDER;
+}
 
 function stringifiedLength(value: unknown): number {
   if (value == null) return 0;
@@ -65,8 +77,12 @@ function truncatePart(message: MessageLike, part: unknown): unknown {
   const record = part as Record<string, unknown>;
   if (record.type === "tool-result") {
     const result = record.result && typeof record.result === "object" ? (record.result as Record<string, unknown>) : {};
-    const resultType = typeof result.type === "string" ? result.type : "text";
-    return { ...record, result: { type: resultType, value: TRUNCATED_PLACEHOLDER } };
+    const rawType = typeof result.type === "string" ? result.type : "text";
+    const resultType = TOOL_RESULT_TYPES.has(rawType) ? rawType : "text";
+    return {
+      ...record,
+      result: { type: resultType, value: truncatedToolResultValue(resultType) },
+    };
   }
   if (record.type === "text" && message.role === "tool") {
     return { ...record, text: TRUNCATED_PLACEHOLDER };
