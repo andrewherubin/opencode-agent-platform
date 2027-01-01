@@ -12,11 +12,12 @@ export default defineConfig({
       all: true,
       thresholds: {
         global: {
-          lines: 50,
-          statements: 50,
-          functions: 70,
-          branches: 65,
+          lines: 95,
+          statements: 95,
+          functions: 95,
+          branches: 95,
         },
+        enforce: true,
       },
     },
   },

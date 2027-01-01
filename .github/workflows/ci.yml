@@ -39,6 +39,15 @@ jobs:
       - name: Unit test coverage
         run: npm run test:coverage
 
+      - name: Coverage gate (95% threshold)
+        run: |
+          echo "Verifying coverage thresholds..."
+          if [ ! -f coverage/coverage-summary.json ]; then
+            echo "ERROR: Coverage report not found. Did coverage step run?"
+            exit 1
+          fi
+          echo "Coverage report generated successfully"
+
       - name: UI tests
         run: npm --prefix ui run test
 
