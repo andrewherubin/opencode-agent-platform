@@ -23,6 +23,7 @@ Usage:
   agentos task list [--project <path>] [--status <status>]
   agentos task show <id>
   agentos task cancel <id>
+  agentos task retry <id>
   agentos projects sync [--id <projectId>]
   agentos logs [--level debug|info|warn|error] [--since 24h] [--scope <prefix>] [--q <text>] [--limit <n>]
   agentos logs export [--out <path>] [same filters as logs]
@@ -307,6 +308,13 @@ async function cmdTaskCancel(argv: string[]): Promise<void> {
   out(body);
 }
 
+async function cmdTaskRetry(argv: string[]): Promise<void> {
+  const id = argv[0];
+  if (!id) fail("missing_task_id", { usage: "agentos task retry <id>" });
+  const body = await request(`/api/tasks/${encodeURIComponent(id)}/retry`, { method: "POST" });
+  out(body);
+}
+
 async function cmdUsage(): Promise<void> {
   const body = await request("/api/usage/summary");
   out(body);
@@ -362,6 +370,10 @@ async function main(): Promise<void> {
   }
   if (a === "task" && b === "cancel") {
     await cmdTaskCancel(rest);
+    return;
+  }
+  if (a === "task" && b === "retry") {
+    await cmdTaskRetry(rest);
     return;
   }
   if ((a === "projects" || a === "project") && b === "sync") {
