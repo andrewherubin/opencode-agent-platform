@@ -8,6 +8,7 @@ import {
   ensureProject,
   handoff,
   readyTasks,
+  retryTask,
   taskTree,
   updateTaskStatus,
 } from "../../../src/daemon/task-service.js";
@@ -129,6 +130,55 @@ describe("task service", () => {
     const claimedAfter = claimTask(db, "followup-123");
     expect(claimedAfter).toBeDefined();
     expect(claimedAfter?.status).toBe("running");
+  });
+
+  it("retryTask resets failed task to queued", () => {
+    const db = openDatabase(":memory:");
+    const task = createTask(db, { projectPath: "/tmp/p5", goal: "retryable task" });
+    updateTaskStatus(db, task.id, "failed", { reason: "test failure" });
+    
+    const retried = retryTask(db, task.id);
+    expect(retried).toBeDefined();
+    expect(retried?.status).toBe("queued");
+    expect(retried?.result).toBeNull();
+  });
+
+  it("retryTask resets cancelled task to queued", () => {
+    const db = openDatabase(":memory:");
+    const task = createTask(db, { projectPath: "/tmp/p6", goal: "retryable cancelled task" });
+    cancelTask(db, task.id);
+    
+    const retried = retryTask(db, task.id);
+    expect(retried).toBeDefined();
+    expect(retried?.status).toBe("queued");
+  });
+
+  it("retryTask returns undefined for non-terminal status", () => {
+    const db = openDatabase(":memory:");
+    const queued = createTask(db, { projectPath: "/tmp/p7", goal: "queued task" });
+    const running = createTask(db, { projectPath: "/tmp/p8", goal: "running task" });
+    updateTaskStatus(db, running.id, "running");
+    const completed = createTask(db, { projectPath: "/tmp/p9", goal: "completed task" });
+    updateTaskStatus(db, completed.id, "completed");
+    
+    expect(retryTask(db, queued.id)).toBeUndefined();
+    expect(retryTask(db, running.id)).toBeUndefined();
+    expect(retryTask(db, completed.id)).toBeUndefined();
+  });
+
+  it("retryTask returns undefined for nonexistent task", () => {
+    const db = openDatabase(":memory:");
+    expect(retryTask(db, "nonexistent-id")).toBeUndefined();
+  });
+
+  it("retried task is ready to run", () => {
+    const db = openDatabase(":memory:");
+    const task = createTask(db, { projectPath: "/tmp/p10", goal: "task to retry" });
+    updateTaskStatus(db, task.id, "failed", { reason: "test" });
+    
+    retryTask(db, task.id);
+    const ready = readyTasks(db, "/tmp/p10");
+    expect(ready.map((t) => t.id)).toContain(task.id);
   });
 });
 

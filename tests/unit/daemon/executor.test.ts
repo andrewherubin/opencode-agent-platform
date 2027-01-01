@@ -127,6 +127,56 @@ describe("executor", () => {
     }
   });
 
+  it("canonicalizes worktree paths for follow-up tasks created from within worktrees", async () => {
+    const db = openDatabase(":memory:");
+    const repo = fs.mkdtempSync(path.join(os.tmpdir(), "qd-exec-followup-wt-"));
+    try {
+      execFileSync("git", ["init", "-b", "main"], { cwd: repo, stdio: "ignore" });
+      execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: repo, stdio: "ignore" });
+      execFileSync("git", ["config", "user.name", "Test"], { cwd: repo, stdio: "ignore" });
+      fs.writeFileSync(path.join(repo, "README.md"), "hello\n", "utf8");
+      execFileSync("git", ["add", "README.md"], { cwd: repo, stdio: "ignore" });
+      execFileSync("git", ["commit", "-m", "init"], { cwd: repo, stdio: "ignore" });
+
+      const captured: string[] = [];
+      const runner = async (input: { projectPath: string }) => {
+        captured.push(input.projectPath);
+        return { code: 0, stdout: "", stderr: "", timedOut: false };
+      };
+
+      // Run the parent task to completion so its worktree exists.
+      const parent = createTask(db, { goal: "initial work", projectPath: repo, agent: "coder" });
+      const executor = new Executor(db, { runner });
+      await executor.tick();
+      await executor.waitForIdle();
+      expect(getTask(db, parent.id)?.status).toBe("completed");
+
+      const parentWorktree = path.join(repo, ".quarterdeck", "worktrees", parent.id);
+
+      // Simulate a follow-up task created from within the worktree (e.g., via platform_delegate).
+      // The projectPath would be the worktree path, not the repo root.
+      const followup = createTask(db, {
+        goal: "follow-up from worktree",
+        projectPath: parentWorktree, // Worktree path, not repo root
+        agent: "coder",
+        parentTaskID: parent.id,
+        policy: { sessionID: parent.id, followup: true },
+      });
+      await executor.tick();
+      await executor.waitForIdle();
+
+      expect(getTask(db, followup.id)?.status).toBe("completed");
+      expect(captured).toHaveLength(2);
+      // The follow-up should run in the parent's worktree, not a nested .quarterdeck path.
+      const followupPath = captured[1];
+      expect(followupPath).toBe(parentWorktree);
+      // Ensure no double .quarterdeck path was created.
+      expect(followupPath).not.toContain(".quarterdeck/.quarterdeck");
+    } finally {
+      fs.rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
   it("launches all ready tasks rather than blocking on the first", async () => {
     const db = openDatabase(":memory:");
     const generalWorkspace = fs.mkdtempSync(path.join(os.tmpdir(), "quarterdeck-conc-"));
@@ -198,6 +248,45 @@ describe("executor", () => {
     const session = db.prepare("SELECT status FROM sessions WHERE id = ?").get("session-1") as { status?: string } | undefined;
     expect(session?.status).toBe("interrupted");
     void project;
+  });
+
+  it("includes acceptance criteria object in prompt for bugfix tasks", async () => {
+    const db = openDatabase(":memory:");
+    const repo = fs.mkdtempSync(path.join(os.tmpdir(), "qd-exec-acceptance-"));
+    try {
+      execFileSync("git", ["init", "-b", "main"], { cwd: repo, stdio: "ignore" });
+      execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: repo, stdio: "ignore" });
+      execFileSync("git", ["config", "user.name", "Test"], { cwd: repo, stdio: "ignore" });
+      fs.writeFileSync(path.join(repo, "README.md"), "hello\n", "utf8");
+      execFileSync("git", ["add", "README.md"], { cwd: repo, stdio: "ignore" });
+      execFileSync("git", ["commit", "-m", "init"], { cwd: repo, stdio: "ignore" });
+
+      createTask(db, {
+        projectPath: repo,
+        goal: "fix the bug",
+        agent: "coder",
+        acceptance: { prRequired: true, testsPass: true },
+      });
+
+      const captured: string[] = [];
+      const executor = new Executor(db, {
+        runner: async (input) => {
+          captured.push(input.prompt);
+          return { code: 0, stdout: "", stderr: "", timedOut: false };
+        },
+      });
+
+      await executor.tick();
+      await executor.waitForIdle();
+
+      expect(captured).toHaveLength(1);
+      const prompt = captured[0];
+      expect(prompt).toContain("PR creation is required");
+      expect(prompt).toContain("All tests must pass");
+      expect(prompt).toContain("fix the bug");
+    } finally {
+      fs.rmSync(repo, { recursive: true, force: true });
+    }
   });
 });
 

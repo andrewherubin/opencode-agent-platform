@@ -137,7 +137,7 @@ describe.skipIf(!cli)("OpenCode end-to-end (built quarterdeck plugin in a real s
   ): Promise<{ stdout: string; stderr: string; output: string; log: string }> {
     runSeq += 1;
     const logFile = path.join(tempRoot, "logs", `${profile.name}-${runSeq}.log`);
-    const args = ["run", "--standalone", "--auto", "--model", options.model ?? "mockfree/alpha", prompt];
+    const args = ["run", "--auto", "--model", options.model ?? "mockfree/alpha", prompt];
     const timeoutMs = options.timeoutMs ?? 120_000;
     // Use spawn (not execFile): execFile leaves the child's stdin as an open pipe, and the
     // standalone opencode CLI then waits forever for input instead of starting its server.

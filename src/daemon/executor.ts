@@ -2,7 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { claimTask, readyTasks, updateTaskStatus, type TaskRow } from "./task-service.js";
+import { canonicalizeProjectPath, claimTask, readyTasks, updateTaskStatus, type TaskRow } from "./task-service.js";
 import { runOpencode } from "./opencode-runner.js";
 import { generalWorkspaceDir } from "./paths.js";
 import { createLogger, type Logger } from "../core/logger.js";
@@ -170,6 +170,9 @@ export class Executor {
   async executeTask(task: { id: string; title?: string; goal: string; agent: string | null }, projectPath: string): Promise<void> {
     const now = Date.now();
     const sessionID = randomUUID();
+    // Canonicalize the project path to fold worktree paths back to the project root.
+    // This prevents double .quarterdeck/worktrees paths when followups are created from within worktrees.
+    projectPath = canonicalizeProjectPath(projectPath);
     const full = this.db
       .prepare(
         "SELECT id, title, goal, agent, scope, acceptance, budget, policy, parent_task_id, root_task_id FROM tasks WHERE id = ?",
@@ -229,7 +232,7 @@ export class Executor {
         goal: full?.goal ?? task.goal,
         agent: full?.agent ?? task.agent,
         scope: parseJsonArray(full?.scope),
-        acceptance: parseJsonArray(full?.acceptance),
+        acceptance: parseJsonObject(full?.acceptance),
         budget: parseJsonObject(full?.budget),
         policy: parseJsonObject(full?.policy),
         parentID: full?.parent_task_id ?? undefined,
@@ -353,7 +356,7 @@ export class Executor {
       goal: string;
       agent: string | null;
       scope?: string[];
-      acceptance?: string[];
+      acceptance?: Record<string, unknown>;
       budget?: Record<string, unknown>;
       policy?: Record<string, unknown>;
       parentID?: string;
@@ -386,8 +389,16 @@ export class Executor {
     if (task.scope && task.scope.length > 0) {
       lines.push("", "Scope / owned areas:", ...task.scope.map((s) => `- ${s}`));
     }
-    if (task.acceptance && task.acceptance.length > 0) {
-      lines.push("", "Acceptance criteria:", ...task.acceptance.map((a) => `- ${a}`));
+    if (task.acceptance && typeof task.acceptance === "object" && !Array.isArray(task.acceptance)) {
+      const criteria: string[] = [];
+      if (task.acceptance.prRequired === true) criteria.push("- PR creation is required: open a pull request with your changes.");
+      if (task.acceptance.testsPass === true) criteria.push("- All tests must pass before marking the task complete.");
+      for (const [key, value] of Object.entries(task.acceptance)) {
+        if (key !== "prRequired" && key !== "testsPass") {
+          criteria.push(`- ${key}: ${String(value)}`);
+        }
+      }
+      if (criteria.length > 0) lines.push("", "Acceptance criteria:", ...criteria);
     }
     if (task.budget && Object.keys(task.budget).length > 0) {
       lines.push("", "Budget / policy hints:", `- ${JSON.stringify(task.budget)}`);
@@ -520,6 +531,16 @@ export class Executor {
       }
       if (type === "error") {
         data.message = String(e.error?.message ?? e.message ?? part.message ?? "error").slice(0, 1000);
+      }
+      if (type === "retry") {
+        data.attempt = typeof e.attempt === "number" ? e.attempt : undefined;
+        data.nextRetryAt = typeof e.nextRetryAt === "number" ? e.nextRetryAt : undefined;
+        if (e.error && typeof e.error === "object") {
+          const err = e.error as Record<string, unknown>;
+          data.errorType = typeof err.type === "string" ? err.type : undefined;
+          data.errorMessage = typeof err.message === "string" ? String(err.message).slice(0, 1000) : undefined;
+          data.retryAfterMs = typeof err.retryAfterMs === "number" ? err.retryAfterMs : undefined;
+        }
       }
       this.emitEvent("task.progress", taskID, data);
       if (type === "error") {
