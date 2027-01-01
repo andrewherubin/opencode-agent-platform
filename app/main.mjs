@@ -556,7 +556,6 @@ function createWindow() {
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: true,
       preload: path.join(__dirname, "preload.cjs"),
     },
   });
@@ -676,6 +675,10 @@ app.on("before-quit", () => {
 });
 
 const gotLock = app.requestSingleInstanceLock();
+// Disable hardware acceleration to avoid GPU renderer crashes on Windows.
+// Exit code -36861 (0xFFFF9003) is commonly caused by GPU issues.
+// Must be called BEFORE app.whenReady().
+app.disableHardwareAcceleration();
 if (!gotLock) {
   dlog("warn", "app.second_instance_lock_denied", "Another Quarterdeck instance is already running");
   app.quit();
@@ -690,9 +693,6 @@ if (!gotLock) {
   });
 
   app.whenReady().then(async () => {
-    // Disable hardware acceleration to avoid GPU renderer crashes on Windows.
-    // Exit code -36861 (0xFFFF9003) is commonly caused by GPU issues.
-    app.disableHardwareAcceleration();
     dlog("info", "app.ready", "Desktop app ready", { version: app.getVersion(), isPackaged, port: PORT });
     ensureOpencodePlugin();
     registerStartAtLogin();
