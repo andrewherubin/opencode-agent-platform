@@ -69,4 +69,42 @@ describe("executor logging", () => {
     expect(getTask(db, task.id)?.status).toBe("failed");
     db.close();
   });
+
+  it("logs retry events with attempt, nextRetryAt, and error details", async () => {
+    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "qd-exec-log-retry-"));
+    const db = openDatabase(":memory:");
+    ensureProject(db, path.join(tempDir, "proj"), "proj");
+    const task = createTask(db, { projectPath: path.join(tempDir, "proj"), goal: "retry me", agent: "coder" });
+    const logs = createLogService({ home: tempDir, version: "1.0.0", level: "debug" });
+
+    const executor = new Executor(db, {
+      logger: logs.child("executor"),
+      runner: async (input) => {
+        input.onEvent?.({
+          type: "retry",
+          attempt: 2,
+          nextRetryAt: 1798816866019,
+          error: {
+            type: "provider.free-limit",
+            message: "Free usage limit reached",
+            status: 429,
+            retryAfterMs: 4400000,
+          },
+        }, "");
+        return { code: 0, stdout: "ok", stderr: "", timedOut: false };
+      },
+    });
+    await executor.executeTask(task, path.join(tempDir, "proj"));
+
+    const records = logs.query({ scope: "executor", limit: 100 });
+    const retryRecord = records.find((r) => r.event === "task.progress.retry");
+    expect(retryRecord).toBeDefined();
+    expect(retryRecord?.data?.taskID).toBe(task.id);
+    expect(retryRecord?.data?.attempt).toBe(2);
+    expect(retryRecord?.data?.nextRetryAt).toBe(1798816866019);
+    expect(retryRecord?.data?.errorType).toBe("provider.free-limit");
+    expect(retryRecord?.data?.errorMessage).toBe("Free usage limit reached");
+    expect(retryRecord?.data?.retryAfterMs).toBe(4400000);
+    db.close();
+  });
 });
