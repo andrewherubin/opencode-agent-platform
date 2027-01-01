@@ -2,7 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { claimTask, readyTasks, updateTaskStatus, type TaskRow } from "./task-service.js";
+import { canonicalizeProjectPath, claimTask, readyTasks, updateTaskStatus, type TaskRow } from "./task-service.js";
 import { runOpencode } from "./opencode-runner.js";
 import { generalWorkspaceDir } from "./paths.js";
 import { createLogger, type Logger } from "../core/logger.js";
@@ -170,6 +170,9 @@ export class Executor {
   async executeTask(task: { id: string; title?: string; goal: string; agent: string | null }, projectPath: string): Promise<void> {
     const now = Date.now();
     const sessionID = randomUUID();
+    // Canonicalize the project path to fold worktree paths back to the project root.
+    // This prevents double .quarterdeck/worktrees paths when followups are created from within worktrees.
+    projectPath = canonicalizeProjectPath(projectPath);
     const full = this.db
       .prepare(
         "SELECT id, title, goal, agent, scope, acceptance, budget, policy, parent_task_id, root_task_id FROM tasks WHERE id = ?",
