@@ -1,5 +1,6 @@
 import { build } from "esbuild";
 import { mkdirSync } from "node:fs";
+import { execSync } from "node:child_process";
 
 mkdirSync("dist", { recursive: true });
 
@@ -21,4 +22,12 @@ await build({
   outfile: "dist/plugin.js",
   external: ["@opencode/plugin"],
 });
+
+// Generate OpenCode agents config from src/plugin/agents.ts (single source of truth)
+try {
+  execSync("node scripts/generate-agents-config.mjs", { stdio: "inherit" });
+} catch (error) {
+  console.error("Warning: Failed to generate agents config:", error.message);
+}
+
 console.log("Build complete: dist/daemon.js, dist/cli.js, dist/plugin.js");

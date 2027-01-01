@@ -2,6 +2,19 @@
 
 Self-hosted, local-first agent command center built on OpenCode V2: smart model routing, usage/cost tracking, limits and alerts, task orchestration, dashboard, and desktop app. See `README.md` and `DESIGN.md` for product and design details.
 
+## Agent Profiles
+
+This project defines specialized agent profiles that apply to both Quarterdeck and OpenCode. 
+
+**Single source of truth:** `src/plugin/agents.ts` - changes here automatically propagate to both platforms. See `docs/AGENT-PROFILES.md` for details.
+
+- **orchestrator** (default): Coordinates work, delegates to specialists, integrates results. Prefer smallest safe changes and verify with evidence.
+- **coder**: Implements code changes precisely with tests in mind. Follow existing patterns, handle edge cases, avoid unrelated refactors.
+- **explorer**: Read-only codebase exploration and evidence gathering. Find relevant code, trace behavior, return concrete evidence.
+- **reviewer**: Reviews changes for bugs, regressions, and missing tests. Be specific and evidence-based.
+- **quick**: Fast, low-cost agent for small mechanical tasks. Keep answers short and make minimal changes.
+- **general**: General-purpose agent for tasks without project context. Prefer smallest safe change, verify work, report clearly.
+
 ## Stack
 - TypeScript (ESM, strict) on Node 24; bundled with esbuild; tested with vitest.
 - `node:sqlite` for daemon persistence; `effect` `Schema` for plugin tool schemas.
@@ -27,6 +40,7 @@ Self-hosted, local-first agent command center built on OpenCode V2: smart model 
 - `npm run test:integration` — build + integration tests (requires `opencode` CLI).
 - `npm test` — build + full test suite.
 - `npm run daemon` / `npm run cli -- daemon status` — run daemon / CLI.
+- `npm run install:config` — install OpenCode config (agents, skills) to `~/.config/opencode`.
 - `npm run ui:dev` / `npm run ui:build` — dashboard dev/build (from `ui/`).
 - `npm run desktop:dev` / `npm run desktop:build` — Electron dev / Windows installer.
 
@@ -43,4 +57,4 @@ Project skills live in `.opencode/skills/` and load on demand:
 - `architecture` — process boundaries, request/task flows, where to extend the codebase.
 - `routing` — model selection pipeline, tiers/feasibility, token estimation, failure cooldowns.
 - `desktop-release` — Electron shell, UI build, installer and release workflow.
-Global skills (`orchestration`, `delegation-contract`, `git-coordination`, `review-changes`, `codebase-map`, `test-patterns`) cover general agent workflows.
+Global skills (`orchestration`, `delegation-contract`, `platform-tools`, `git-coordination`, `review-changes`, `codebase-map`, `test-patterns`) cover general agent workflows.
