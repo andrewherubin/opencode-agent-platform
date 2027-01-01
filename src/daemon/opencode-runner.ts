@@ -83,7 +83,7 @@ export async function runOpencode(input: OpencodeRunInput): Promise<OpencodeRunR
 
   const projectPath = input.projectPath ?? input.cwd ?? input.directory ?? input.path ?? process.cwd();
   const format = input.format === "plain" ? "default" : (input.format ?? "json");
-  const args: string[] = ["run", "--standalone", "--auto", "--format", format];
+  const args: string[] = ["run", "--auto", "--format", format];
   if (input.agent) args.push("--agent", input.agent);
   if (input.model) args.push("--model", input.model);
   if (input.sessionID) args.push("--session", input.sessionID);
