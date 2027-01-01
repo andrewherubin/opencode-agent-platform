@@ -66,6 +66,43 @@ describe("pruneRequestContext", () => {
     expect(result.beforeTokens - result.afterTokens).toBeGreaterThan(40_000);
   });
 
+  it("keeps content tool-results as a valid array of Tool.Content parts", () => {
+    const messages = [
+      {
+        role: "tool",
+        content: [
+          {
+            type: "tool-result",
+            id: "call-1",
+            name: "read",
+            result: {
+              type: "content",
+              value: [{ type: "text", text: "Read file foo, lines 1-999\n" + "x".repeat(200_000) }],
+            },
+          },
+        ],
+      },
+      { role: "user", content: "hi" },
+      { role: "assistant", content: "yo" },
+      { role: "user", content: "again" },
+      { role: "assistant", content: "ok" },
+      { role: "user", content: "more" },
+      { role: "assistant", content: "done" },
+    ];
+    const result = pruneRequestContext({ messages: messages as any }, { budgetTokens: 10_000 });
+
+    expect(result.pruned).toBe(true);
+    const part = (result.messages[0].content as any)[0];
+    expect(part.result.type).toBe("content");
+    // ToolResult content values must stay an array of Tool.Content parts or
+    // OpenCode fails parsing the history on the next model request.
+    expect(Array.isArray(part.result.value)).toBe(true);
+    expect(part.result.value).toEqual([{ type: "text", text: "[truncated ...]" }]);
+    // Original message is never mutated.
+    expect(Array.isArray((messages[0].content as any)[0].result.value)).toBe(true);
+    expect((messages[0].content as any)[0].result.value[0].text.length).toBeGreaterThan(200_000);
+  });
+
   it("truncates the largest payload first and only as much as needed", () => {
     const messages = [
       {
