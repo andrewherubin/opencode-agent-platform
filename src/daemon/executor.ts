@@ -532,6 +532,16 @@ export class Executor {
       if (type === "error") {
         data.message = String(e.error?.message ?? e.message ?? part.message ?? "error").slice(0, 1000);
       }
+      if (type === "retry") {
+        data.attempt = typeof e.attempt === "number" ? e.attempt : undefined;
+        data.nextRetryAt = typeof e.nextRetryAt === "number" ? e.nextRetryAt : undefined;
+        if (e.error && typeof e.error === "object") {
+          const err = e.error as Record<string, unknown>;
+          data.errorType = typeof err.type === "string" ? err.type : undefined;
+          data.errorMessage = typeof err.message === "string" ? String(err.message).slice(0, 1000) : undefined;
+          data.retryAfterMs = typeof err.retryAfterMs === "number" ? err.retryAfterMs : undefined;
+        }
+      }
       this.emitEvent("task.progress", taskID, data);
       if (type === "error") {
         this.logger.error("task.progress.error", String(data.message ?? "task progress error"), { taskID, ...data });
