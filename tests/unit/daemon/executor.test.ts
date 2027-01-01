@@ -249,6 +249,45 @@ describe("executor", () => {
     expect(session?.status).toBe("interrupted");
     void project;
   });
+
+  it("includes acceptance criteria object in prompt for bugfix tasks", async () => {
+    const db = openDatabase(":memory:");
+    const repo = fs.mkdtempSync(path.join(os.tmpdir(), "qd-exec-acceptance-"));
+    try {
+      execFileSync("git", ["init", "-b", "main"], { cwd: repo, stdio: "ignore" });
+      execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: repo, stdio: "ignore" });
+      execFileSync("git", ["config", "user.name", "Test"], { cwd: repo, stdio: "ignore" });
+      fs.writeFileSync(path.join(repo, "README.md"), "hello\n", "utf8");
+      execFileSync("git", ["add", "README.md"], { cwd: repo, stdio: "ignore" });
+      execFileSync("git", ["commit", "-m", "init"], { cwd: repo, stdio: "ignore" });
+
+      createTask(db, {
+        projectPath: repo,
+        goal: "fix the bug",
+        agent: "coder",
+        acceptance: { prRequired: true, testsPass: true },
+      });
+
+      const captured: string[] = [];
+      const executor = new Executor(db, {
+        runner: async (input) => {
+          captured.push(input.prompt);
+          return { code: 0, stdout: "", stderr: "", timedOut: false };
+        },
+      });
+
+      await executor.tick();
+      await executor.waitForIdle();
+
+      expect(captured).toHaveLength(1);
+      const prompt = captured[0];
+      expect(prompt).toContain("PR creation is required");
+      expect(prompt).toContain("All tests must pass");
+      expect(prompt).toContain("fix the bug");
+    } finally {
+      fs.rmSync(repo, { recursive: true, force: true });
+    }
+  });
 });
 
 function createProject(db: ReturnType<typeof openDatabase>, pathValue: string, name: string): { id: string } {
