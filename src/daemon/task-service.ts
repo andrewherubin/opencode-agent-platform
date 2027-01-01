@@ -195,6 +195,15 @@ export function claimTask(db: DatabaseSync, id: string): TaskRow | undefined {
   if (!task || task.status !== "queued") return undefined;
   if (!isClaimable(task)) return undefined;
   if (!dependenciesSatisfied(db, id)) return undefined;
+  // Follow-up tasks must wait for their parent to complete to avoid
+  // concurrent execution in the same worktree/session.
+  const policy = parsePolicy(task);
+  if (policy.followup === true && task.parent_task_id) {
+    const parent = db.prepare("SELECT status FROM tasks WHERE id = ?").get(task.parent_task_id) as
+      | { status: string }
+      | undefined;
+    if (parent && parent.status === "running") return undefined;
+  }
   const now = Date.now();
   db.prepare(
     "UPDATE tasks SET status = 'running', started_at = COALESCE(started_at, ?), updated_at = ? WHERE id = ? AND status = 'queued'",
