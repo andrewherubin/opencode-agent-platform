@@ -143,7 +143,29 @@ export async function runOpencode(input: OpencodeRunInput): Promise<OpencodeRunR
       stderr += chunk;
     });
 
+    // Schedule warning checkpoints at 80%, 90%, and 95% of the timeout duration
+    const warningThresholds = [0.8, 0.9, 0.95];
+    const warningTimers: NodeJS.Timeout[] = [];
+    for (const threshold of warningThresholds) {
+      const warningAt = Math.floor(timeoutMs * threshold);
+      const timer = setTimeout(() => {
+        const percent = Math.round(threshold * 100);
+        const remaining = timeoutMs - warningAt;
+        log?.warn("opencode.timeout_warning", `OpenCode process approaching timeout (${percent}% used)`, {
+          pid: child.pid,
+          cwd: projectPath,
+          timeoutMs,
+          elapsedMs: warningAt,
+          remainingMs: remaining,
+          percentUsed: percent,
+        });
+      }, warningAt);
+      warningTimers.push(timer);
+    }
+
     const timer = setTimeout(() => {
+      // Clear warning timers since we're at the timeout
+      warningTimers.forEach((t) => clearTimeout(t));
       timedOut = true;
       log?.error("opencode.timeout", "OpenCode process timed out; killing tree", {
         pid: child.pid,
@@ -155,6 +177,7 @@ export async function runOpencode(input: OpencodeRunInput): Promise<OpencodeRunR
 
     child.on("error", (error) => {
       clearTimeout(timer);
+      warningTimers.forEach((t) => clearTimeout(t));
       log?.error(
         "opencode.spawn_error",
         "OpenCode process failed to spawn",
@@ -166,6 +189,7 @@ export async function runOpencode(input: OpencodeRunInput): Promise<OpencodeRunR
 
     child.on("close", (code) => {
       clearTimeout(timer);
+      warningTimers.forEach((t) => clearTimeout(t));
       const durationMs = Date.now() - startedAt;
       const data = {
         pid: child.pid,
