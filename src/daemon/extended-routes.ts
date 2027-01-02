@@ -252,6 +252,18 @@ export async function handleExtendedRoutes(
     return true;
   }
 
+  // GitHub CI context endpoint - accepts project path directly for platform tool usage
+  if (pathname === "/api/github/context" && method === "GET") {
+    const projectPath = url.searchParams.get("projectPath");
+    if (!projectPath) {
+      sendError(res, 400, "bad_request", "Missing required parameter: projectPath");
+      return true;
+    }
+    const github = await getGitHubContext(decodeURIComponent(projectPath));
+    sendJson(res, 200, { github });
+    return true;
+  }
+
   const taskEventsMatch = pathname.match(/^\/api\/tasks\/([^/]+)\/events$/);
   if (taskEventsMatch && method === "GET") {
     const limit = Number(url.searchParams.get("limit") ?? 300) || 300;

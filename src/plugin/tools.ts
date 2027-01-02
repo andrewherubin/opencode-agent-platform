@@ -43,6 +43,10 @@ const StatusInput = Schema.Struct({
   taskID: Schema.String,
 });
 
+const CheckCiInput = Schema.Struct({
+  projectPath: optional(Schema.String),
+});
+
 function daemonBase(): string {
   return getDaemonClient().baseURL;
 }
@@ -153,6 +157,18 @@ export function registerPlatformTools(ctx: any, options: PlatformToolsOptions): 
       execute: async (input: any) => {
         const data = await getJson(`/api/tasks/${input.taskID}`);
         return { output: { task: data?.task } };
+      },
+    });
+
+    editor.add({
+      name: "platform_check_ci",
+      description: "Check CI workflow run status for a project. Returns recent GitHub Actions workflow runs with their status and conclusion. Use this to verify CI checks are passing before merging or completing tasks.",
+      input: CheckCiInput,
+      execute: async (input: any) => {
+        const pathParam = input.projectPath ?? projectPath;
+        const encoded = encodeURIComponent(pathParam);
+        const data = await getJson(`/api/github/context?projectPath=${encoded}`);
+        return { output: { github: data?.github } };
       },
     });
   });
