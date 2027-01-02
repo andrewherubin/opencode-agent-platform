@@ -38,7 +38,7 @@ describe("killTree", () => {
 
   it("uses process.kill with process group on Unix", () => {
     Object.defineProperty(process, "platform", { value: "darwin" });
-    killSpy = vi.spyOn(process, "kill").mockImplementation(() => undefined);
+    killSpy = vi.spyOn(process, "kill").mockImplementation(() => {});
     
     killTree(1234);
     
@@ -51,7 +51,7 @@ describe("killTree", () => {
       .mockImplementationOnce(() => {
         throw new Error("ESRCH");
       })
-      .mockImplementationOnce(() => undefined);
+      .mockImplementationOnce(() => {});
     
     expect(() => killTree(1234)).not.toThrow();
     expect(killSpy).toHaveBeenCalledTimes(2);
