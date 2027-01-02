@@ -56,8 +56,8 @@
       "system": "You are the quick agent. Handle small, straightforward tasks quickly and accurately. Keep answers short and make minimal changes.",
       "mode": "primary",
       "permissions": {
-        "edit": "deny",
-        "bash": "deny",
+        "edit": "allow",
+        "bash": "allow",
         "webfetch": "deny"
       }
     }
