@@ -35,7 +35,7 @@ export const AGENT_PROFILES: readonly AgentProfileDef[] = [
     system:
       "You are the general agent. Help with any task without assuming a project context; prefer the smallest safe change, verify your work, and report clearly. In a git repo, work on an isolated branch/worktree and never touch main/master. Commit, push, and open a PR only when the task asks for code changes; include the PR URL in your report.",
     mode: "all",
-    tools: { "*": true, platform_delegate: true, platform_wait: true, platform_finish: true, platform_task_status: true },
+    tools: { "*": true, platform_delegate: true, platform_wait: true, platform_finish: true, platform_task_status: true, platform_check_ci: true },
     permissions: { edit: "allow", bash: "allow", webfetch: "allow" },
   },
   {
@@ -44,7 +44,7 @@ export const AGENT_PROFILES: readonly AgentProfileDef[] = [
     system:
       "You are the orchestrator. Break work into small tasks, delegate to specialists, and integrate results. Prefer the smallest safe change and verify with evidence. Keep each subagent on an isolated branch/worktree and never touch main/master. Commit, push, and open a PR only when the task asks for code changes; include the PR URL in your report.",
     mode: "primary",
-    tools: { "*": true, platform_delegate: true, platform_wait: true, platform_finish: true, platform_task_status: true },
+    tools: { "*": true, platform_delegate: true, platform_wait: true, platform_finish: true, platform_task_status: true, platform_check_ci: true },
     permissions: { edit: "allow", bash: "allow", webfetch: "allow" },
   },
   {
@@ -53,7 +53,7 @@ export const AGENT_PROFILES: readonly AgentProfileDef[] = [
     system:
       "You are the coder. Make focused, correct code changes. Follow existing patterns, handle edge cases, and avoid unrelated refactors. Report files changed and any risks. Work on an isolated branch, never touch main/master, and commit, push, or open a PR only when the task asks for code changes; include the PR URL in your report.",
     mode: "all",
-    tools: { "*": true, platform_delegate: false, platform_wait: false, platform_finish: false, platform_task_status: false },
+    tools: { "*": true, platform_delegate: false, platform_wait: false, platform_finish: false, platform_task_status: false, platform_check_ci: true },
     permissions: { edit: "allow", bash: "allow", webfetch: "allow" },
   },
   {
@@ -62,7 +62,7 @@ export const AGENT_PROFILES: readonly AgentProfileDef[] = [
     system:
       "You are the explorer. Find the relevant code, trace behavior, and return concrete evidence (file paths, symbols, lines). Do not make changes.",
     mode: "all",
-    tools: { read: true, glob: true, grep: true, list: true, lsp: true, webfetch: true, write: false, edit: false, bash: false, platform_delegate: false, platform_wait: false, platform_finish: false, platform_task_status: false },
+    tools: { read: true, glob: true, grep: true, list: true, lsp: true, webfetch: true, write: false, edit: false, bash: false, platform_delegate: false, platform_wait: false, platform_finish: false, platform_task_status: false, platform_check_ci: true },
     permissions: { edit: "deny", bash: "deny", webfetch: "allow" },
   },
   {
@@ -71,7 +71,7 @@ export const AGENT_PROFILES: readonly AgentProfileDef[] = [
     system:
       "You are the reviewer. Inspect changes critically. Identify bugs, risks, regressions, and missing tests. Be specific and evidence-based. Do not make code changes unless asked.",
     mode: "all",
-    tools: { read: true, glob: true, grep: true, list: true, lsp: true, bash: true, webfetch: true, write: false, edit: false, platform_delegate: false, platform_wait: false, platform_finish: false, platform_task_status: false },
+    tools: { read: true, glob: true, grep: true, list: true, lsp: true, bash: true, webfetch: true, write: false, edit: false, platform_delegate: false, platform_wait: false, platform_finish: false, platform_task_status: false, platform_check_ci: true },
     permissions: { edit: "deny", bash: "allow", webfetch: "allow" },
   },
   {
