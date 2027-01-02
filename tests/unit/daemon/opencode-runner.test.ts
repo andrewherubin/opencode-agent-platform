@@ -1,42 +1,9 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
-import {
-  runOpencode,
-  resolveOpencodeBinary,
-  killTree,
-  OpencodeRunner,
-} from "../../../src/daemon/opencode-runner.js";
-
-describe("resolveOpencodeBinary", () => {
-  const originalEnv = { ...process.env };
-
-  beforeEach(() => {
-    vi.restoreAllMocks();
-  });
-
-  afterEach(() => {
-    process.env = { ...originalEnv };
-  });
-
-  it.skip("returns undefined when OPENCODE_BIN not found", () => {
-    process.env.OPENCODE_BIN = "/nonexistent/opencode";
-    const result = resolveOpencodeBinary();
-    expect(result).toBeUndefined();
-  });
-
-  it.skip("searches PATH for opencode", () => {
-    process.env.PATH = "/nonexistent";
-    const result = resolveOpencodeBinary();
-    expect(result).toBeUndefined();
-  });
-
-  it.skip("checks well-known locations", () => {
-    const result = resolveOpencodeBinary();
-    expect(result).toBeUndefined();
-  });
-});
+import { killTree, OpencodeRunner } from "../../../src/daemon/opencode-runner.js";
 
 describe("killTree", () => {
   const originalPlatform = process.platform;
+  let killSpy: any;
 
   beforeEach(() => {
     vi.restoreAllMocks();
@@ -44,6 +11,7 @@ describe("killTree", () => {
 
   afterEach(() => {
     Object.defineProperty(process, "platform", { value: originalPlatform });
+    if (killSpy) killSpy.mockRestore();
   });
 
   it("does nothing for undefined pid", () => {
@@ -67,144 +35,60 @@ describe("killTree", () => {
     Object.defineProperty(process, "platform", { value: "darwin" });
     expect(() => killTree(1234)).not.toThrow();
   });
-});
 
-describe("runOpencode", () => {
-  const originalPlatform = process.platform;
-  const originalEnv = { ...process.env };
-
-  beforeEach(() => {
-    vi.restoreAllMocks();
-    process.env = { ...originalEnv };
+  it("uses process.kill with process group on Unix", () => {
+    Object.defineProperty(process, "platform", { value: "darwin" });
+    killSpy = vi.spyOn(process, "kill").mockImplementation(() => true);
+    
+    killTree(1234);
+    
+    expect(killSpy).toHaveBeenCalledWith(-1234, "SIGKILL");
   });
 
-  afterEach(() => {
-    Object.defineProperty(process, "platform", { value: originalPlatform });
+  it("falls back to individual kill if process group fails", () => {
+    Object.defineProperty(process, "platform", { value: "linux" });
+    killSpy = vi.spyOn(process, "kill")
+      .mockImplementationOnce(() => {
+        throw new Error("ESRCH");
+      })
+      .mockImplementationOnce(() => true);
+    
+    expect(() => killTree(1234)).not.toThrow();
+    expect(killSpy).toHaveBeenCalledTimes(2);
   });
 
-  it.skip("returns error when binary not found", async () => {
-    const result = await runOpencode({ prompt: "test" });
-    expect(result.code).toBe(127);
-    expect(result.stderr).toBe("opencode binary not found");
-    expect(result.timedOut).toBe(false);
-  });
-
-  it.skip("uses default timeout", async () => {
-    const result = await runOpencode({ prompt: "test" });
-    expect(result.code).toBe(127);
-  });
-
-  it.skip("accepts custom timeoutMs", async () => {
-    const result = await runOpencode({ prompt: "test", timeoutMs: 5000 });
-    expect(result.code).toBe(127);
-  });
-
-  it.skip("accepts legacy timeout option", async () => {
-    const result = await runOpencode({ prompt: "test", timeout: 5000 });
-    expect(result.code).toBe(127);
-  });
-
-  it.skip("uses QUARTERDECK_TASK_TIMEOUT_MS from env", async () => {
-    process.env.QUARTERDECK_TASK_TIMEOUT_MS = "10000";
-    const result = await runOpencode({ prompt: "test" });
-    expect(result.code).toBe(127);
-  });
-
-  it.skip("accepts project path", async () => {
-    const result = await runOpencode({ prompt: "test", projectPath: "/test" });
-    expect(result.code).toBe(127);
-  });
-
-  it.skip("accepts cwd", async () => {
-    const result = await runOpencode({ prompt: "test", cwd: "/test" });
-    expect(result.code).toBe(127);
-  });
-
-  it.skip("accepts directory", async () => {
-    const result = await runOpencode({ prompt: "test", directory: "/test" });
-    expect(result.code).toBe(127);
-  });
-
-  it.skip("accepts path", async () => {
-    const result = await runOpencode({ prompt: "test", path: "/test" });
-    expect(result.code).toBe(127);
-  });
-
-  it.skip("accepts agent option", async () => {
-    const result = await runOpencode({ prompt: "test", agent: "coder" });
-    expect(result.code).toBe(127);
-  });
-
-  it.skip("accepts model option", async () => {
-    const result = await runOpencode({ prompt: "test", model: "openai/gpt-4" });
-    expect(result.code).toBe(127);
-  });
-
-  it.skip("accepts sessionID option", async () => {
-    const result = await runOpencode({ prompt: "test", sessionID: "ses123" });
-    expect(result.code).toBe(127);
-  });
-
-  it.skip("accepts taskID option", async () => {
-    const result = await runOpencode({ prompt: "test", taskID: "task123" });
-    expect(result.code).toBe(127);
-  });
-
-  it.skip("accepts format option", async () => {
-    const result = await runOpencode({ prompt: "test", format: "json" });
-    expect(result.code).toBe(127);
-  });
-
-  it.skip("accepts plain format", async () => {
-    const result = await runOpencode({ prompt: "test", format: "plain" });
-    expect(result.code).toBe(127);
-  });
-
-  it.skip("accepts logger", async () => {
-    const logger = {
-      level: "info" as const,
-      scope: "test",
-      child: vi.fn(),
-      log: vi.fn(),
-      debug: vi.fn(),
-      info: vi.fn(),
-      warn: vi.fn(),
-      error: vi.fn(),
-    };
-    const result = await runOpencode({ prompt: "test", logger });
-    expect(result.code).toBe(127);
-  });
-
-  it.skip("accepts onEvent callback", async () => {
-    const onEvent = vi.fn();
-    const result = await runOpencode({ prompt: "test", onEvent });
-    expect(result.code).toBe(127);
+  it("handles errors gracefully", () => {
+    Object.defineProperty(process, "platform", { value: "linux" });
+    killSpy = vi.spyOn(process, "kill")
+      .mockImplementationOnce(() => {
+        throw new Error("Process not found");
+      })
+      .mockImplementationOnce(() => true);
+    
+    expect(() => killTree(1234)).not.toThrow();
   });
 });
 
 describe("OpencodeRunner class", () => {
-  it("has static resolveBinary", () => {
+  it("has static methods", () => {
     expect(OpencodeRunner.resolveBinary).toBeDefined();
-  });
-
-  it("has static run", () => {
     expect(OpencodeRunner.run).toBeDefined();
   });
 
-  it("has instance run method", () => {
+  it("instantiates correctly", () => {
     const runner = new OpencodeRunner();
     expect(runner.run).toBeDefined();
-  });
-
-  it.skip("instance run calls runOpencode", async () => {
-    const runner = new OpencodeRunner();
-    const result = await runner.run({ prompt: "test" });
-    expect(result.code).toBe(127);
+    expect(typeof runner.run).toBe("function");
   });
 });
 
 describe("aliases", () => {
-  it("exports run alias", () => {
-    expect(runOpencode).toBeDefined();
+  it("provides backward compatibility aliases", async () => {
+    const { run, runOpencodePrompt, runPrompt, execOpencode, runOpencode } = await import("../../../src/daemon/opencode-runner.js");
+    
+    expect(run).toBe(runOpencode);
+    expect(runOpencodePrompt).toBe(runOpencode);
+    expect(runPrompt).toBe(runOpencode);
+    expect(execOpencode).toBe(runOpencode);
   });
 });
