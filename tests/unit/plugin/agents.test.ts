@@ -65,7 +65,7 @@ describe("agent profiles", () => {
     expect(byAction.get("platform_delegate")).toBe("deny");
   });
 
-  it("keeps quick read-only with no wildcard allow and no shell/edit allows", () => {
+  it("allows quick agent to edit and bash for small mechanical tasks", () => {
     const quick = AGENT_PROFILES.find((profile) => profile.name === "quick");
     expect(quick).toBeDefined();
 
@@ -79,8 +79,8 @@ describe("agent profiles", () => {
     expect(byAction.get("read")).toBe("allow");
     expect(byAction.get("glob")).toBe("allow");
     expect(byAction.get("grep")).toBe("allow");
-    expect(byAction.get("shell")).toBe("deny");
-    expect(byAction.get("edit")).toBe("deny");
+    expect(byAction.get("shell")).toBe("allow");
+    expect(byAction.get("edit")).toBe("allow");
     expect(byAction.get("platform_delegate")).toBe("deny");
     expect(byAction.get("webfetch")).toBe("deny");
   });
