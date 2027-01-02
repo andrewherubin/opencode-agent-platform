@@ -45,16 +45,16 @@ function clean(text: string): string {
 function killTree(pid: number | undefined): void {
   if (!pid) return;
   if (process.platform === "win32") {
-    try {
-      spawn("taskkill", ["/PID", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
-    } catch {
-      // best effort
-    }
+    // On Windows, use taskkill to kill the process tree
+    const killer = spawn("taskkill", ["/PID", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true, detached: false });
+    killer.on("error", () => { /* ignore - process may already be dead */ });
+    killer.unref();
   } else {
+    // On Unix-like systems, use process.kill
     try {
       process.kill(pid, "SIGKILL");
     } catch {
-      // best effort
+      // best effort - process may already be dead
     }
   }
 }
